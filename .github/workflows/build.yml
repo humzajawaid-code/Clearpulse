@@ -431,7 +431,16 @@ jobs:
                       }
                       ScrollView(.horizontal, showsIndicators: false) {
                           HStack(spacing: 8) {
+                                                    ScrollView(.horizontal, showsIndicators: false) {
+                          HStack(spacing: 8) {
                               ForEach(Array(pages.enumerated()), id: \.element.id) { i, p in
+                                  Button(p.name) { selected = i }
+                                      .padding(.horizontal, 12).padding(.vertical, 6)
+                                      .background(selected == i ? Color.secondary.opacity(0.25) : Color.clear,
+                                                  in: Capsule())
+                              }
+                          }
+                      } { i, p in
                                   Button(p.name) { selected = i }
                                       .padding(.horizontal, 12).padding(.vertical, 6)
                                       .background(selected == i ? Color.secondary.opacity(0.25) : Color.clear,
