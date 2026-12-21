@@ -2375,14 +2375,25 @@ jobs:
                               .font(.system(size: 11, weight: .bold))
                       }
                       .buttonStyle(.plain)
-                      Button(intent: entry.detailPart > 0 ? WidgetDetailResetIntent() : WidgetDetailNextIntent()) {
-                          Text(entry.detailPart > 0 ? "Done" : "Details")
-                              .font(.system(size: 10, weight: .semibold))
-                              .padding(.horizontal, 7)
-                              .padding(.vertical, 3)
-                              .background(Color(red: 0.12, green: 0.23, blue: 0.34), in: Capsule())
+                      if entry.detailPart > 0 {
+                          Button(intent: WidgetDetailResetIntent()) {
+                              Text("Done")
+                                  .font(.system(size: 10, weight: .semibold))
+                                  .padding(.horizontal, 7)
+                                  .padding(.vertical, 3)
+                                  .background(Color(red: 0.12, green: 0.23, blue: 0.34), in: Capsule())
+                          }
+                          .buttonStyle(.plain)
+                      } else {
+                          Button(intent: WidgetDetailNextIntent()) {
+                              Text("Details")
+                                  .font(.system(size: 10, weight: .semibold))
+                                  .padding(.horizontal, 7)
+                                  .padding(.vertical, 3)
+                                  .background(Color(red: 0.12, green: 0.23, blue: 0.34), in: Capsule())
+                          }
+                          .buttonStyle(.plain)
                       }
-                      .buttonStyle(.plain)
                   }
               }
 
