@@ -435,17 +435,46 @@ jobs:
               private var sorted: [MetricPoint] {
                   points.sorted { $0.date < $1.date }
               }
-              @ViewBuilder
-              private var chartContent: some View {
-                  let base = Chart {
+              private func formatY(_ v: Double) -> String {
+                  if let yLabel {
+                      return yLabel(v)
+                  }
+                  return String(format: "%.0f %@", v, unit)
+              }
+              var body: some View {
+                  VStack(alignment: .leading, spacing: 6) {
+                      Text(title).font(.headline)
+                      if sorted.isEmpty {
+                          Text("No samples yet")
+                              .font(.footnote)
+                              .foregroundStyle(.secondary)
+                              .frame(maxWidth: .infinity, minHeight: 120)
+                      } else if let yRange {
+                          chart
+                              .chartYScale(domain: yRange)
+                              .frame(height: 180)
+                      } else {
+                          chart
+                              .frame(height: 180)
+                      }
+                  }
+              }
+              private var chart: some View {
+                  Chart {
                       ForEach(sorted) { p in
-                          LineMark(x: .value("Time", p.date), y: .value(unit, p.value))
-                              .interpolationMethod(.linear)
-                              .foregroundStyle(color)
-                              .lineStyle(StrokeStyle(lineWidth: 2))
-                          PointMark(x: .value("Time", p.date), y: .value(unit, p.value))
-                              .foregroundStyle(color)
-                              .symbolSize(12)
+                          LineMark(
+                              x: .value("Time", p.date),
+                              y: .value(unit, p.value)
+                          )
+                          .interpolationMethod(.linear)
+                          .foregroundStyle(color)
+                          .lineStyle(StrokeStyle(lineWidth: 2))
+                          PointMark(
+                              x: .value("Time", p.date),
+                              y: .value(unit, p.value)
+                          )
+                          .foregroundStyle(color)
+                          .symbolSize(12)
                       }
                   }
                   .chartXAxis {
@@ -459,27 +488,9 @@ jobs:
                           AxisGridLine()
                           AxisValueLabel {
                               if let v = value.as(Double.self) {
-                                  Text(yLabel?(v) ?? "\(v, specifier: "%.0f") \(unit)")
+                                  Text(formatY(v))
                               }
                           }
-                      }
-                  }
-                  if let yRange {
-                      base.chartYScale(domain: yRange).frame(height: 180)
-                  } else {
-                      base.frame(height: 180)
-                  }
-              }
-              var body: some View {
-                  VStack(alignment: .leading, spacing: 6) {
-                      Text(title).font(.headline)
-                      if sorted.isEmpty {
-                          Text("No samples yet")
-                              .font(.footnote)
-                              .foregroundStyle(.secondary)
-                              .frame(maxWidth: .infinity, minHeight: 120)
-                      } else {
-                          chartContent
                       }
                   }
               }
