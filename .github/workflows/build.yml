@@ -662,13 +662,14 @@ jobs:
             sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
           fi
 
-      - name: Install XcodeGen
+            - name: Install XcodeGen
         run: |
           XCODEGEN_VERSION="2.46.0"
           curl -fsSL "https://github.com/yonaskolb/XcodeGen/releases/download/${XCODEGEN_VERSION}/xcodegen.zip" -o /tmp/xcodegen.zip
-          unzip -q /tmp/xcodegen.zip -d /usr/local/bin
-          chmod +x /usr/local/bin/xcodegen
-          xcodegen --version
+          sudo rm -rf /usr/local/xcodegen
+          sudo unzip -q /tmp/xcodegen.zip -d /usr/local
+          echo "/usr/local/xcodegen/bin" >> $GITHUB_PATH
+          /usr/local/xcodegen/bin/xcodegen --version
 
       - name: Generate Xcode project
         run: xcodegen generate
