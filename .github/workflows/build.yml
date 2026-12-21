@@ -1,0 +1,692 @@
+name: Build ClearPulse IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Generate Swift project files
+        run: |
+          set -e
+          mkdir -p App Core UI Shared Widget
+
+          cat > .gitignore <<'EOF'
+          .DS_Store
+          build/
+          DerivedData/
+          *.xcodeproj/
+          *.xcworkspace/
+          xcuserdata/
+          EOF
+
+          cat > project.yml <<'EOF'
+          name: ClearPulse
+          options:
+            bundleIdPrefix: com.clearpulse
+            deploymentTarget:
+              iOS: "17.0"
+            xcodeVersion: "16.0"
+            createIntermediateGroups: true
+          settings:
+            base:
+              DUO_APP_GROUP: group.com.clearpulse.app
+              SWIFT_VERSION: "5.9"
+              IPHONEOS_DEPLOYMENT_TARGET: "17.0"
+              CODE_SIGN_STYLE: Automatic
+              GENERATE_INFOPLIST_FILE: NO
+          targets:
+            ClearPulse:
+              type: application
+              platform: iOS
+              sources:
+                - path: App
+                - path: Core
+                - path: UI
+                - path: Shared
+              info:
+                path: App/Info.plist
+                properties:
+                  CFBundleDisplayName: ClearPulse
+                  UILaunchScreen: {}
+                  UIApplicationSceneManifest:
+                    UIApplicationSupportsMultipleScenes: false
+                  ClearPulseAppGroup: $(DUO_APP_GROUP)
+                  UISupportedInterfaceOrientations:
+                    - UIInterfaceOrientationPortrait
+                    - UIInterfaceOrientationLandscapeLeft
+                    - UIInterfaceOrientationLandscapeRight
+              entitlements:
+                path: App/ClearPulse.entitlements
+                properties:
+                  com.apple.security.application-groups:
+                    - $(DUO_APP_GROUP)
+              settings:
+                base:
+                  PRODUCT_BUNDLE_IDENTIFIER: com.clearpulse.app
+              dependencies:
+                - target: ClearPulseWidget
+                  embed: true
+            ClearPulseWidget:
+              type: app-extension
+              platform: iOS
+              sources:
+                - path: Widget
+                - path: Shared
+              info:
+                path: Widget/Info.plist
+                properties:
+                  CFBundleDisplayName: ClearPulse Widget
+                  NSExtension:
+                    NSExtensionPointIdentifier: com.apple.widgetkit-extension
+                  ClearPulseAppGroup: $(DUO_APP_GROUP)
+              entitlements:
+                path: Widget/ClearPulseWidget.entitlements
+                properties:
+                  com.apple.security.application-groups:
+                    - $(DUO_APP_GROUP)
+              settings:
+                base:
+                  PRODUCT_BUNDLE_IDENTIFIER: com.clearpulse.app.widget
+                  APPLICATION_EXTENSION_API_ONLY: YES
+          schemes:
+            ClearPulse:
+              build:
+                targets:
+                  ClearPulse: all
+                  ClearPulseWidget: all
+              run:
+                config: Debug
+              archive:
+                config: Release
+          EOF
+
+          cat > Shared/AppGroup.swift <<'EOF'
+          import Foundation
+          public enum AppGroup {
+              public static let identifier: String = {
+                  (Bundle.main.object(forInfoDictionaryKey: "ClearPulseAppGroup") as? String)
+                      ?? "group.com.clearpulse.app"
+              }()
+              public static let sharedDefaults: UserDefaults? = UserDefaults(suiteName: identifier)
+              public static let defaults: UserDefaults = sharedDefaults ?? UserDefaults.standard
+              public static var isShared: Bool { sharedDefaults != nil }
+          }
+          EOF
+
+          cat > Shared/SharedModels.swift <<'EOF'
+          import Foundation
+          public struct MetricSnapshot: Codable, Identifiable {
+              public let id: UUID
+              public let timestamp: Date
+              public let cpu: Double?
+              public let userCPU: Double?
+              public let systemCPU: Double?
+              public let idleCPU: Double?
+              public let perCore: [Double]
+              public let ramUsed: Double?
+              public let ramFree: Double?
+              public let ramTotal: Double?
+              public let ramActive: Double?
+              public let ramInactive: Double?
+              public let ramWired: Double?
+              public let ramCompressed: Double?
+              public let batteryLevel: Double?
+              public let batteryState: String?
+              public let lowPowerMode: Bool
+              public let thermalState: String
+              public let storageTotal: Double?
+              public let storageFree: Double?
+              public let networkType: String
+              public let uptime: Double?
+              public let deviceModel: String
+              public let systemVersion: String
+              public let screenResolution: String
+          }
+          public struct MetricHistory: Codable {
+              public var snapshots: [MetricSnapshot] = []
+              public mutating func append(_ s: MetricSnapshot, limit: Int = 760) {
+                  snapshots.append(s)
+                  if snapshots.count > limit { snapshots.removeFirst(snapshots.count - limit) }
+              }
+              public var latest: MetricSnapshot? { snapshots.last }
+          }
+          public struct PageDefinition: Codable, Identifiable, Hashable {
+              public let id: UUID
+              public var name: String
+              public var metric: String
+              public var hidden: Bool
+              public init(id: UUID = UUID(), name: String, metric: String, hidden: Bool = false) {
+                  self.id = id; self.name = name; self.metric = metric; self.hidden = hidden
+              }
+          }
+          public struct PageConfig: Codable {
+              public var pages: [PageDefinition] = PageDefinition.defaults
+              public var selectedPageIndex: Int = 0
+          }
+          public extension PageDefinition {
+              static let defaults: [PageDefinition] = [
+                  .init(name: "Overview", metric: "overview"),
+                  .init(name: "CPU", metric: "cpu"),
+                  .init(name: "RAM", metric: "ram"),
+                  .init(name: "Battery", metric: "battery"),
+                  .init(name: "Temperature", metric: "thermal"),
+                  .init(name: "Storage", metric: "storage"),
+                  .init(name: "Device", metric: "device")
+              ]
+          }
+          EOF
+
+          cat > Shared/MetricsStore.swift <<'EOF'
+          import Foundation
+          public final class MetricsStore {
+              public static let shared = MetricsStore()
+              private let historyKey = "metric-history"
+              private let configKey = "page-config"
+              private let decoder: JSONDecoder
+              private let encoder: JSONEncoder
+              private init() {
+                  decoder = JSONDecoder(); encoder = JSONEncoder()
+                  decoder.dateDecodingStrategy = .iso8601
+                  encoder.dateEncodingStrategy = .iso8601
+              }
+              public func save(_ s: MetricSnapshot) {
+                  var h = loadHistory(); h.append(s); persist(h, key: historyKey)
+              }
+              public func loadHistory() -> MetricHistory {
+                  guard let d = AppGroup.defaults.data(forKey: historyKey),
+                        let h = try? decoder.decode(MetricHistory.self, from: d)
+                  else { return MetricHistory() }
+                  return h
+              }
+              public func loadConfig() -> PageConfig {
+                  guard let d = AppGroup.defaults.data(forKey: configKey),
+                        let c = try? decoder.decode(PageConfig.self, from: d)
+                  else { return PageConfig() }
+                  return c
+              }
+              public func saveConfig(_ c: PageConfig) { persist(c, key: configKey) }
+              private func persist<T: Encodable>(_ v: T, key: String) {
+                  guard let d = try? encoder.encode(v) else { return }
+                  AppGroup.defaults.set(d, forKey: key)
+                  AppGroup.defaults.synchronize()
+              }
+          }
+          EOF
+
+          cat > Core/MetricsCollector.swift <<'EOF'
+          import Foundation
+          import Darwin
+          import UIKit
+          final class MetricsCollector {
+              private var prevTotal: UInt64 = 0
+              private var prevIdle: UInt64 = 0
+              private var prevUser: UInt64 = 0
+              private var prevSystem: UInt64 = 0
+              func collect() -> MetricSnapshot {
+                  let cpu = cpuUsage(); let mem = memoryInfo()
+                  let bat = batteryInfo(); let sto = storageInfo(); let dev = deviceInfo()
+                  return MetricSnapshot(
+                      id: UUID(), timestamp: Date(),
+                      cpu: cpu.total, userCPU: cpu.user, systemCPU: cpu.system, idleCPU: cpu.idle,
+                      perCore: cpu.perCore,
+                      ramUsed: mem.used, ramFree: mem.free, ramTotal: mem.total,
+                      ramActive: mem.active, ramInactive: mem.inactive,
+                      ramWired: mem.wired, ramCompressed: mem.compressed,
+                      batteryLevel: bat.level, batteryState: bat.state,
+                      lowPowerMode: ProcessInfo.processInfo.isLowPowerModeEnabled,
+                      thermalState: thermalName(ProcessInfo.processInfo.thermalState),
+                      storageTotal: sto.total, storageFree: sto.free,
+                      networkType: "Wi-Fi / Cellular",
+                      uptime: ProcessInfo.processInfo.systemUptime,
+                      deviceModel: dev.model, systemVersion: dev.system,
+                      screenResolution: "\(Int(UIScreen.main.bounds.width * UIScreen.main.scale)) × \(Int(UIScreen.main.bounds.height * UIScreen.main.scale))"
+                  )
+              }
+              private func cpuUsage() -> (total: Double?, user: Double?, system: Double?, idle: Double?, perCore: [Double]) {
+                  var info = host_cpu_load_info_data_t()
+                  var count = mach_msg_type_number_t(MemoryLayout<host_cpu_load_info_data_t>.size / MemoryLayout<integer_t>.size)
+                  let r = withUnsafeMutablePointer(to: &info) {
+                      $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                          host_statistics(mach_host_self(), HOST_CPU_LOAD_INFO, $0, &count)
+                      }
+                  }
+                  guard r == KERN_SUCCESS else { return (nil,nil,nil,nil,[]) }
+                  let u = UInt64(info.cpu_ticks.0), s = UInt64(info.cpu_ticks.1)
+                  let id = UInt64(info.cpu_ticks.2), n = UInt64(info.cpu_ticks.3)
+                  let total = u + s + id + n
+                  let per = perCore()
+                  guard prevTotal > 0, total > prevTotal else {
+                      prevTotal = total; prevIdle = id; prevUser = u + n; prevSystem = s
+                      return (nil,nil,nil,nil,per)
+                  }
+                  let dT = Double(total - prevTotal)
+                  let dU = Double((u+n) - prevUser), dS = Double(s - prevSystem), dI = Double(id - prevIdle)
+                  prevTotal = total; prevIdle = id; prevUser = u + n; prevSystem = s
+                  guard dT > 0 else { return (nil,nil,nil,nil,per) }
+                  let uP = dU/dT*100, sP = dS/dT*100, iP = dI/dT*100
+                  return (max(0, 100-iP), uP, sP, iP, per)
+              }
+              private func perCore() -> [Double] {
+                  var info: processor_info_array_t?; var count: mach_msg_type_number_t = 0; var cores: natural_t = 0
+                  guard host_processor_info(mach_host_self(), PROCESSOR_CPU_LOAD_INFO, &cores, &info, &count) == KERN_SUCCESS, let info else { return [] }
+                  var out: [Double] = []
+                  let stride = Int(CPU_STATE_MAX)
+                  for i in 0..<Int(cores) {
+                      let b = i*stride
+                      let u = UInt64(info[b+Int(CPU_STATE_USER)]), s = UInt64(info[b+Int(CPU_STATE_SYSTEM)])
+                      let n = UInt64(info[b+Int(CPU_STATE_NICE)]), id = UInt64(info[b+Int(CPU_STATE_IDLE)])
+                      let t = u+s+n+id
+                      out.append(t > 0 ? Double(u+s+n)/Double(t)*100 : 0)
+                  }
+                  vm_deallocate(mach_task_self_, vm_address_t(UInt(bitPattern: info)), vm_size_t(count)*vm_size_t(MemoryLayout<integer_t>.size))
+                  return out
+              }
+              private func memoryInfo() -> (used: Double?, free: Double?, total: Double?, active: Double?, inactive: Double?, wired: Double?, compressed: Double?) {
+                  let total = Double(ProcessInfo.processInfo.physicalMemory)
+                  var stats = vm_statistics64_data_t()
+                  var count = mach_msg_type_number_t(MemoryLayout<vm_statistics64_data_t>.size / MemoryLayout<integer_t>.size)
+                  let r = withUnsafeMutablePointer(to: &stats) {
+                      $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                          host_statistics64(mach_host_self(), HOST_VM_INFO64, $0, &count)
+                      }
+                  }
+                  guard r == KERN_SUCCESS else { return (nil,nil,total,nil,nil,nil,nil) }
+                  var ps: vm_size_t = 0; host_page_size(mach_host_self(), &ps); let p = Double(ps)
+                  let a = Double(stats.active_count)*p, i = Double(stats.inactive_count)*p
+                  let w = Double(stats.wire_count)*p, c = Double(stats.compressor_page_count)*p
+                  let f = Double(stats.free_count)*p
+                  return (max(0, total-f-i), f, total, a, i, w, c)
+              }
+              private func batteryInfo() -> (level: Double?, state: String?) {
+                  UIDevice.current.isBatteryMonitoringEnabled = true
+                  let r = UIDevice.current.batteryLevel
+                  let lvl = r >= 0 ? Double(r*100) : nil
+                  let s: String
+                  switch UIDevice.current.batteryState {
+                  case .charging: s = "Charging"; case .full: s = "Full"
+                  case .unplugged: s = "On battery"; default: s = "Unknown"
+                  }
+                  return (lvl, s)
+              }
+              private func thermalName(_ s: ProcessInfo.ThermalState) -> String {
+                  switch s {
+                  case .nominal: return "Nominal"; case .fair: return "Fair"
+                  case .serious: return "Serious"; case .critical: return "Critical"
+                  @unknown default: return "Unknown"
+                  }
+              }
+              private func storageInfo() -> (total: Double?, free: Double?) {
+                  let u = URL(fileURLWithPath: NSHomeDirectory())
+                  guard let v = try? u.resourceValues(forKeys: [.volumeTotalCapacityKey, .volumeAvailableCapacityKey])
+                  else { return (nil,nil) }
+                  return (Double(v.volumeTotalCapacity ?? 0), Double(v.volumeAvailableCapacity ?? 0))
+              }
+              private func deviceInfo() -> (model: String, system: String) {
+                  var s = utsname(); uname(&s)
+                  let m = withUnsafeBytes(of: s.machine) {
+                      String(bytes: $0.prefix(while: { $0 != 0 }), encoding: .utf8) ?? "iPhone"
+                  }
+                  return (m, "\(UIDevice.current.systemName) \(UIDevice.current.systemVersion)")
+              }
+          }
+          EOF
+
+          cat > App/ClearPulseApp.swift <<'EOF'
+          import SwiftUI
+          @main
+          struct ClearPulseApp: App {
+              var body: some Scene { WindowGroup { ContentView() } }
+          }
+          EOF
+
+          cat > App/ContentView.swift <<'EOF'
+          import SwiftUI
+          struct ContentView: View { var body: some View { DashboardView() } }
+          #Preview { ContentView() }
+          EOF
+
+          cat > UI/MetricChart.swift <<'EOF'
+          import SwiftUI
+          import Charts
+          struct MetricPoint: Identifiable {
+              let id = UUID(); let date: Date; let value: Double
+          }
+          struct MetricChart: View {
+              let title: String
+              let points: [MetricPoint]
+              let unit: String
+              let yRange: ClosedRange<Double>?
+              let yLabel: ((Double) -> String)?
+              let color: Color
+              init(title: String, points: [MetricPoint], unit: String,
+                   yRange: ClosedRange<Double>? = nil,
+                   yLabel: ((Double) -> String)? = nil,
+                   color: Color = .cyan) {
+                  self.title = title; self.points = points; self.unit = unit
+                  self.yRange = yRange; self.yLabel = yLabel; self.color = color
+              }
+              private var sorted: [MetricPoint] { points.sorted { $0.date < $1.date } }
+              var body: some View {
+                  VStack(alignment: .leading, spacing: 6) {
+                      Text(title).font(.headline)
+                      if sorted.isEmpty {
+                          Text("No samples yet").font(.footnote).foregroundStyle(.secondary)
+                              .frame(maxWidth: .infinity, minHeight: 120)
+                      } else {
+                          Chart {
+                              ForEach(sorted) { p in
+                                  LineMark(x: .value("Time", p.date), y: .value(unit, p.value))
+                                      .interpolationMethod(.linear)
+                                      .foregroundStyle(color)
+                                      .lineStyle(StrokeStyle(lineWidth: 2))
+                                  PointMark(x: .value("Time", p.date), y: .value(unit, p.value))
+                                      .foregroundStyle(color).symbolSize(12)
+                              }
+                          }
+                          .chartXAxis {
+                              AxisMarks(values: .automatic(desiredCount: 5)) { _ in
+                                  AxisGridLine()
+                                  AxisValueLabel(format: .dateTime.hour().minute())
+                              }
+                          }
+                          .chartYAxis {
+                              AxisMarks { value in
+                                  AxisGridLine()
+                                  AxisValueLabel {
+                                      if let v = value.as(Double.self) {
+                                          Text(yLabel?(v) ?? "\(v, specifier: "%.0f") \(unit)")
+                                      }
+                                  }
+                              }
+                          }
+                          .chartYScale(domain: yRange ?? .automatic)
+                          .frame(height: 180)
+                      }
+                  }
+              }
+          }
+          EOF
+
+          cat > UI/DashboardView.swift <<'EOF'
+          import SwiftUI
+          import WidgetKit
+          struct DashboardView: View {
+              @State private var history: MetricHistory = MetricsStore.shared.loadHistory()
+              @State private var selected = 0
+              @State private var collector = MetricsCollector()
+              private let pages = PageDefinition.defaults
+              var body: some View {
+                  VStack(alignment: .leading, spacing: 12) {
+                      HStack {
+                          Text("ClearPulse").font(.largeTitle.bold())
+                          Spacer()
+                          Button { Task { await sample() } } label: { Image(systemName: "arrow.clockwise") }
+                      }
+                      ScrollView(.horizontal, showsIndicators: false) {
+                          HStack(spacing: 8) {
+                              ForEach(Array(pages.enumerated()), id: \.element.id) { i, p in
+                                  Button(p.name) { selected = i }
+                                      .padding(.horizontal, 12).padding(.vertical, 6)
+                                      .background(selected == i ? Color.secondary.opacity(0.25) : Color.clear,
+                                                  in: Capsule())
+                              }
+                          }
+                      }
+                      ScrollView {
+                          PageDetailView(page: pages[selected], history: history)
+                      }
+                  }
+                  .padding()
+                  .task { await loop() }
+              }
+              private func loop() async {
+                  while !Task.isCancelled {
+                      await sample()
+                      try? await Task.sleep(nanoseconds: 5_000_000_000)
+                  }
+              }
+              private func sample() async {
+                  let s = collector.collect()
+                  MetricsStore.shared.save(s)
+                  history = MetricsStore.shared.loadHistory()
+                  WidgetCenter.shared.reloadAllTimelines()
+              }
+          }
+          EOF
+
+          cat > UI/PageDetailView.swift <<'EOF'
+          import SwiftUI
+          struct PageDetailView: View {
+              let page: PageDefinition
+              let history: MetricHistory
+              private var latest: MetricSnapshot? { history.latest }
+              var body: some View {
+                  VStack(alignment: .leading, spacing: 16) {
+                      if page.metric == "overview" {
+                          Text(AppGroup.isShared ? "App Group: shared ✅" : "App Group: NOT shared ❌")
+                              .font(.caption2)
+                              .foregroundStyle(AppGroup.isShared ? .green : .red)
+                      }
+                      content
+                  }
+              }
+              @ViewBuilder private var content: some View {
+                  switch page.metric {
+                  case "cpu":
+                      group("CPU", [("Total", pct(latest?.cpu)), ("User", pct(latest?.userCPU)),
+                                    ("System", pct(latest?.systemCPU)), ("Idle", pct(latest?.idleCPU))])
+                      MetricChart(title: "CPU usage", points: history.snapshots.compactMap {
+                          $0.cpu.map { MetricPoint(date: $0.timestamp, value: $0) } },
+                          unit: "%", yRange: 0...100, color: .cyan)
+                  case "ram":
+                      group("Memory", [("Used", bytes(latest?.ramUsed)), ("Free", bytes(latest?.ramFree)),
+                                       ("Total", bytes(latest?.ramTotal))])
+                      MetricChart(title: "Used RAM", points: history.snapshots.compactMap {
+                          $0.ramUsed.map { MetricPoint(date: $0.timestamp, value: $0) } },
+                          unit: "bytes", yLabel: { bytes($0) }, color: .purple)
+                  case "battery":
+                      group("Battery", [("Level", pct(latest?.batteryLevel)),
+                                        ("State", latest?.batteryState ?? "—"),
+                                        ("Low Power", latest?.lowPowerMode == true ? "On" : "Off")])
+                      MetricChart(title: "Battery level", points: history.snapshots.compactMap {
+                          $0.batteryLevel.map { MetricPoint(date: $0.timestamp, value: $0) } },
+                          unit: "%", yRange: 0...100, color: .green)
+                  case "thermal":
+                      group("Thermal", [("State", latest?.thermalState ?? "—")])
+                      Text("iOS does not expose raw temperature in °C.")
+                          .font(.footnote).foregroundStyle(.secondary)
+                  case "storage":
+                      group("Storage", [("Total", bytes(latest?.storageTotal)),
+                                        ("Free", bytes(latest?.storageFree))])
+                  case "device":
+                      group("Device", [("Model", latest?.deviceModel ?? "—"),
+                                       ("System", latest?.systemVersion ?? "—"),
+                                       ("Resolution", latest?.screenResolution ?? "—")])
+                  default:
+                      group("Overview", [("CPU", pct(latest?.cpu)), ("RAM", bytes(latest?.ramUsed)),
+                                         ("Battery", pct(latest?.batteryLevel)),
+                                         ("Storage free", bytes(latest?.storageFree)),
+                                         ("Thermal", latest?.thermalState ?? "—")])
+                  }
+              }
+              @ViewBuilder private func group(_ t: String, _ rows: [(String, String)]) -> some View {
+                  VStack(alignment: .leading, spacing: 6) {
+                      Text(t).font(.headline)
+                      ForEach(rows, id: \.0) { k, v in
+                          HStack { Text(k).foregroundStyle(.secondary); Spacer()
+                                   Text(v).fontWeight(.medium) }
+                          Divider()
+                      }
+                  }
+                  .padding(12)
+                  .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
+              }
+              private func pct(_ v: Double?) -> String { guard let v else { return "—" }; return String(format: "%.1f%%", v) }
+              private func bytes(_ v: Double?) -> String {
+                  guard let v else { return "—" }
+                  if v >= 1e9 { return String(format: "%.1f GB", v/1e9) }
+                  if v >= 1e6 { return String(format: "%.1f MB", v/1e6) }
+                  if v >= 1e3 { return String(format: "%.1f KB", v/1e3) }
+                  return String(format: "%.0f B", v)
+              }
+          }
+          EOF
+
+          cat > Widget/ClearPulseWidget.swift <<'EOF'
+          import WidgetKit
+          import SwiftUI
+          import AppIntents
+
+          struct WidgetEntry: TimelineEntry {
+              let date: Date
+              let snapshot: MetricSnapshot?
+              let config: PageConfig
+          }
+
+          struct Provider: TimelineProvider {
+              func placeholder(in context: Context) -> WidgetEntry {
+                  WidgetEntry(date: Date(), snapshot: nil, config: PageConfig())
+              }
+              func getSnapshot(in context: Context, completion: @escaping (WidgetEntry) -> Void) {
+                  let s = MetricsStore.shared
+                  completion(WidgetEntry(date: Date(), snapshot: s.loadHistory().latest, config: s.loadConfig()))
+              }
+              func getTimeline(in context: Context, completion: @escaping (Timeline<WidgetEntry>) -> Void) {
+                  let s = MetricsStore.shared
+                  let entry = WidgetEntry(date: Date(), snapshot: s.loadHistory().latest, config: s.loadConfig())
+                  let next = Calendar.current.date(byAdding: .minute, value: 5, to: Date())!
+                  completion(Timeline(entries: [entry], policy: .after(next)))
+              }
+          }
+
+          struct NextPageIntent: AppIntent {
+              static var title: LocalizedStringResource = "Next Page"
+              func perform() async throws -> some IntentResult {
+                  var c = MetricsStore.shared.loadConfig()
+                  let v = c.pages.indices.filter { !c.pages[$0].hidden }
+                  guard !v.isEmpty else { return .result() }
+                  if let p = v.firstIndex(of: c.selectedPageIndex) { c.selectedPageIndex = v[(p+1) % v.count] }
+                  else { c.selectedPageIndex = v[0] }
+                  MetricsStore.shared.saveConfig(c)
+                  WidgetCenter.shared.reloadAllTimelines()
+                  return .result()
+              }
+          }
+
+          struct ClearPulseWidgetView: View {
+              var entry: WidgetEntry
+              @Environment(\.widgetFamily) private var family
+              private var pages: [PageDefinition] { entry.config.pages.filter { !$0.hidden } }
+              private var current: PageDefinition? { pages[safe: entry.config.selectedPageIndex] ?? pages.first }
+              var body: some View {
+                  ZStack {
+                      LinearGradient(colors: [Color.white.opacity(0.14), Color.white.opacity(0.06), Color.black.opacity(0.25)],
+                                     startPoint: .topLeading, endPoint: .bottomTrailing)
+                      VStack(alignment: .leading, spacing: 6) {
+                          HStack {
+                              Text(current?.name ?? "ClearPulse").font(.caption.bold()).lineLimit(1)
+                              Spacer()
+                              Button(intent: NextPageIntent()) { Image(systemName: "chevron.right") }
+                                  .buttonStyle(.plain)
+                          }
+                          Divider().overlay(Color.white.opacity(0.15))
+                          if let s = entry.snapshot {
+                              row("CPU", pct(s.cpu))
+                              row("RAM", bytes(s.ramUsed))
+                              row("Battery", pct(s.batteryLevel))
+                              row("Thermal", s.thermalState)
+                          } else {
+                              Text(AppGroup.isShared ? "Waiting for sample" : "App Group not shared")
+                                  .font(.footnote).foregroundStyle(.secondary)
+                          }
+                      }
+                      .padding(10)
+                  }
+                  .containerBackground(.clear, for: .widget)
+              }
+              private func row(_ k: String, _ v: String) -> some View {
+                  HStack { Text(k).font(.caption).foregroundStyle(.secondary)
+                           Spacer()
+                           Text(v).font(.caption.bold()) }
+              }
+              private func pct(_ v: Double?) -> String { guard let v else { return "—" }; return String(format: "%.0f%%", v) }
+              private func bytes(_ v: Double?) -> String {
+                  guard let v else { return "—" }
+                  if v >= 1e9 { return String(format: "%.1f GB", v/1e9) }
+                  if v >= 1e6 { return String(format: "%.1f MB", v/1e6) }
+                  if v >= 1e3 { return String(format: "%.1f KB", v/1e3) }
+                  return String(format: "%.0f B", v)
+              }
+          }
+
+          @main
+          struct ClearPulseWidget: Widget {
+              let kind = "ClearPulseWidget"
+              var body: some WidgetConfiguration {
+                  StaticConfiguration(kind: kind, provider: Provider()) { entry in
+                      ClearPulseWidgetView(entry: entry)
+                  }
+                  .configurationDisplayName("ClearPulse")
+                  .description("System metrics at a glance.")
+                  .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
+                  .contentMarginsDisabled()
+              }
+          }
+
+          extension Array {
+              subscript(safe index: Int) -> Element? {
+                  indices.contains(index) ? self[index] : nil
+              }
+          }
+          EOF
+
+          cat > README.md <<'EOF'
+          # ClearPulse
+          Native SwiftUI + WidgetKit system metrics app.
+          EOF
+
+      - name: Select Xcode
+        run: sudo xcode-select -s /Applications/Xcode_16.2.app/Contents/Developer
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build archive (unsigned)
+        run: |
+          xcodebuild \
+            -project ClearPulse.xcodeproj \
+            -scheme ClearPulse \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/ClearPulse.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            archive
+
+      - name: Package unsigned IPA
+        run: |
+          mkdir -p "$RUNNER_TEMP/ipa/Payload"
+          cp -R "$RUNNER_TEMP/ClearPulse.xcarchive/Products/Applications/ClearPulse.app" \
+                "$RUNNER_TEMP/ipa/Payload/"
+          cd "$RUNNER_TEMP/ipa"
+          zip -r -q ClearPulse-unsigned.ipa Payload
+          mkdir -p "$GITHUB_WORKSPACE/build"
+          cp ClearPulse-unsigned.ipa "$GITHUB_WORKSPACE/build/"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ClearPulse-unsigned-ipa
+          path: build/ClearPulse-unsigned.ipa
