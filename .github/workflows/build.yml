@@ -36,7 +36,6 @@ jobs:
             createIntermediateGroups: true
           settings:
             base:
-              DUO_APP_GROUP: group.com.humza.jawaid.clearpulse
               SWIFT_VERSION: "5.9"
               IPHONEOS_DEPLOYMENT_TARGET: "17.0"
               CODE_SIGN_STYLE: Automatic
@@ -57,7 +56,7 @@ jobs:
                   UILaunchScreen: {}
                   UIApplicationSceneManifest:
                     UIApplicationSupportsMultipleScenes: false
-                  ClearPulseAppGroup: $(DUO_APP_GROUP)
+                  ClearPulseAppGroup: group.com.humza.jawaid.clearpulse
                   UISupportedInterfaceOrientations:
                     - UIInterfaceOrientationPortrait
                     - UIInterfaceOrientationLandscapeLeft
@@ -66,7 +65,7 @@ jobs:
                 path: App/ClearPulse.entitlements
                 properties:
                   com.apple.security.application-groups:
-                    - $(DUO_APP_GROUP)
+                    - group.com.humza.jawaid.clearpulse
               settings:
                 base:
                   PRODUCT_BUNDLE_IDENTIFIER: com.humzajawaid.clearpulse
@@ -85,12 +84,12 @@ jobs:
                   CFBundleDisplayName: ClearPulse Widget
                   NSExtension:
                     NSExtensionPointIdentifier: com.apple.widgetkit-extension
-                  ClearPulseAppGroup: $(DUO_APP_GROUP)
+                  ClearPulseAppGroup: group.com.humza.jawaid.clearpulse
               entitlements:
                 path: Widget/ClearPulseWidget.entitlements
                 properties:
                   com.apple.security.application-groups:
-                    - $(DUO_APP_GROUP)
+                    - group.com.humza.jawaid.clearpulse
               settings:
                 base:
                   PRODUCT_BUNDLE_IDENTIFIER: com.humzajawaid.clearpulse.widget
@@ -163,7 +162,10 @@ jobs:
               public var metric: String
               public var hidden: Bool
               public init(id: UUID = UUID(), name: String, metric: String, hidden: Bool = false) {
-                  self.id = id; self.name = name; self.metric = metric; self.hidden = hidden
+                  self.id = id
+                  self.name = name
+                  self.metric = metric
+                  self.hidden = hidden
               }
           }
           public struct PageConfig: Codable {
@@ -192,12 +194,15 @@ jobs:
               private let decoder: JSONDecoder
               private let encoder: JSONEncoder
               private init() {
-                  decoder = JSONDecoder(); encoder = JSONEncoder()
+                  decoder = JSONDecoder()
+                  encoder = JSONEncoder()
                   decoder.dateDecodingStrategy = .iso8601
                   encoder.dateEncodingStrategy = .iso8601
               }
               public func save(_ s: MetricSnapshot) {
-                  var h = loadHistory(); h.append(s); persist(h, key: historyKey)
+                  var h = loadHistory()
+                  h.append(s)
+                  persist(h, key: historyKey)
               }
               public func loadHistory() -> MetricHistory {
                   guard let d = AppGroup.defaults.data(forKey: historyKey),
@@ -230,22 +235,36 @@ jobs:
               private var prevUser: UInt64 = 0
               private var prevSystem: UInt64 = 0
               func collect() -> MetricSnapshot {
-                  let cpu = cpuUsage(); let mem = memoryInfo()
-                  let bat = batteryInfo(); let sto = storageInfo(); let dev = deviceInfo()
+                  let cpu = cpuUsage()
+                  let mem = memoryInfo()
+                  let bat = batteryInfo()
+                  let sto = storageInfo()
+                  let dev = deviceInfo()
                   return MetricSnapshot(
-                      id: UUID(), timestamp: Date(),
-                      cpu: cpu.total, userCPU: cpu.user, systemCPU: cpu.system, idleCPU: cpu.idle,
+                      id: UUID(),
+                      timestamp: Date(),
+                      cpu: cpu.total,
+                      userCPU: cpu.user,
+                      systemCPU: cpu.system,
+                      idleCPU: cpu.idle,
                       perCore: cpu.perCore,
-                      ramUsed: mem.used, ramFree: mem.free, ramTotal: mem.total,
-                      ramActive: mem.active, ramInactive: mem.inactive,
-                      ramWired: mem.wired, ramCompressed: mem.compressed,
-                      batteryLevel: bat.level, batteryState: bat.state,
+                      ramUsed: mem.used,
+                      ramFree: mem.free,
+                      ramTotal: mem.total,
+                      ramActive: mem.active,
+                      ramInactive: mem.inactive,
+                      ramWired: mem.wired,
+                      ramCompressed: mem.compressed,
+                      batteryLevel: bat.level,
+                      batteryState: bat.state,
                       lowPowerMode: ProcessInfo.processInfo.isLowPowerModeEnabled,
                       thermalState: thermalName(ProcessInfo.processInfo.thermalState),
-                      storageTotal: sto.total, storageFree: sto.free,
+                      storageTotal: sto.total,
+                      storageFree: sto.free,
                       networkType: "Wi-Fi / Cellular",
                       uptime: ProcessInfo.processInfo.systemUptime,
-                      deviceModel: dev.model, systemVersion: dev.system,
+                      deviceModel: dev.model,
+                      systemVersion: dev.system,
                       screenResolution: "\(Int(UIScreen.main.bounds.width * UIScreen.main.scale)) × \(Int(UIScreen.main.bounds.height * UIScreen.main.scale))"
                   )
               }
@@ -257,35 +276,51 @@ jobs:
                           host_statistics(mach_host_self(), HOST_CPU_LOAD_INFO, $0, &count)
                       }
                   }
-                  guard r == KERN_SUCCESS else { return (nil,nil,nil,nil,[]) }
-                  let u = UInt64(info.cpu_ticks.0), s = UInt64(info.cpu_ticks.1)
-                  let id = UInt64(info.cpu_ticks.2), n = UInt64(info.cpu_ticks.3)
+                  guard r == KERN_SUCCESS else { return (nil, nil, nil, nil, []) }
+                  let u = UInt64(info.cpu_ticks.0)
+                  let s = UInt64(info.cpu_ticks.1)
+                  let id = UInt64(info.cpu_ticks.2)
+                  let n = UInt64(info.cpu_ticks.3)
                   let total = u + s + id + n
                   let per = perCore()
                   guard prevTotal > 0, total > prevTotal else {
-                      prevTotal = total; prevIdle = id; prevUser = u + n; prevSystem = s
-                      return (nil,nil,nil,nil,per)
+                      prevTotal = total
+                      prevIdle = id
+                      prevUser = u + n
+                      prevSystem = s
+                      return (nil, nil, nil, nil, per)
                   }
                   let dT = Double(total - prevTotal)
-                  let dU = Double((u+n) - prevUser), dS = Double(s - prevSystem), dI = Double(id - prevIdle)
-                  prevTotal = total; prevIdle = id; prevUser = u + n; prevSystem = s
-                  guard dT > 0 else { return (nil,nil,nil,nil,per) }
-                  let uP = dU/dT*100, sP = dS/dT*100, iP = dI/dT*100
-                  return (max(0, 100-iP), uP, sP, iP, per)
+                  let dU = Double((u + n) - prevUser)
+                  let dS = Double(s - prevSystem)
+                  let dI = Double(id - prevIdle)
+                  prevTotal = total
+                  prevIdle = id
+                  prevUser = u + n
+                  prevSystem = s
+                  guard dT > 0 else { return (nil, nil, nil, nil, per) }
+                  let uP = dU / dT * 100
+                  let sP = dS / dT * 100
+                  let iP = dI / dT * 100
+                  return (max(0, 100 - iP), uP, sP, iP, per)
               }
               private func perCore() -> [Double] {
-                  var info: processor_info_array_t?; var count: mach_msg_type_number_t = 0; var cores: natural_t = 0
+                  var info: processor_info_array_t?
+                  var count: mach_msg_type_number_t = 0
+                  var cores: natural_t = 0
                   guard host_processor_info(mach_host_self(), PROCESSOR_CPU_LOAD_INFO, &cores, &info, &count) == KERN_SUCCESS, let info else { return [] }
                   var out: [Double] = []
                   let stride = Int(CPU_STATE_MAX)
                   for i in 0..<Int(cores) {
-                      let b = i*stride
-                      let u = UInt64(info[b+Int(CPU_STATE_USER)]), s = UInt64(info[b+Int(CPU_STATE_SYSTEM)])
-                      let n = UInt64(info[b+Int(CPU_STATE_NICE)]), id = UInt64(info[b+Int(CPU_STATE_IDLE)])
-                      let t = u+s+n+id
-                      out.append(t > 0 ? Double(u+s+n)/Double(t)*100 : 0)
+                      let b = i * stride
+                      let u = UInt64(info[b + Int(CPU_STATE_USER)])
+                      let s = UInt64(info[b + Int(CPU_STATE_SYSTEM)])
+                      let n = UInt64(info[b + Int(CPU_STATE_NICE)])
+                      let id = UInt64(info[b + Int(CPU_STATE_IDLE)])
+                      let t = u + s + n + id
+                      out.append(t > 0 ? Double(u + s + n) / Double(t) * 100 : 0)
                   }
-                  vm_deallocate(mach_task_self_, vm_address_t(UInt(bitPattern: info)), vm_size_t(count)*vm_size_t(MemoryLayout<integer_t>.size))
+                  vm_deallocate(mach_task_self_, vm_address_t(UInt(bitPattern: UnsafeRawPointer(info))), vm_size_t(count) * vm_size_t(MemoryLayout<integer_t>.size))
                   return out
               }
               private func memoryInfo() -> (used: Double?, free: Double?, total: Double?, active: Double?, inactive: Double?, wired: Double?, compressed: Double?) {
@@ -297,39 +332,48 @@ jobs:
                           host_statistics64(mach_host_self(), HOST_VM_INFO64, $0, &count)
                       }
                   }
-                  guard r == KERN_SUCCESS else { return (nil,nil,total,nil,nil,nil,nil) }
-                  var ps: vm_size_t = 0; host_page_size(mach_host_self(), &ps); let p = Double(ps)
-                  let a = Double(stats.active_count)*p, i = Double(stats.inactive_count)*p
-                  let w = Double(stats.wire_count)*p, c = Double(stats.compressor_page_count)*p
-                  let f = Double(stats.free_count)*p
-                  return (max(0, total-f-i), f, total, a, i, w, c)
+                  guard r == KERN_SUCCESS else { return (nil, nil, total, nil, nil, nil, nil) }
+                  var ps: vm_size_t = 0
+                  host_page_size(mach_host_self(), &ps)
+                  let p = Double(ps)
+                  let a = Double(stats.active_count) * p
+                  let i = Double(stats.inactive_count) * p
+                  let w = Double(stats.wire_count) * p
+                  let c = Double(stats.compressor_page_count) * p
+                  let f = Double(stats.free_count) * p
+                  return (max(0, total - f - i), f, total, a, i, w, c)
               }
               private func batteryInfo() -> (level: Double?, state: String?) {
                   UIDevice.current.isBatteryMonitoringEnabled = true
                   let r = UIDevice.current.batteryLevel
-                  let lvl = r >= 0 ? Double(r*100) : nil
+                  let lvl = r >= 0 ? Double(r * 100) : nil
                   let s: String
                   switch UIDevice.current.batteryState {
-                  case .charging: s = "Charging"; case .full: s = "Full"
-                  case .unplugged: s = "On battery"; default: s = "Unknown"
+                  case .charging: s = "Charging"
+                  case .full: s = "Full"
+                  case .unplugged: s = "On battery"
+                  default: s = "Unknown"
                   }
                   return (lvl, s)
               }
               private func thermalName(_ s: ProcessInfo.ThermalState) -> String {
                   switch s {
-                  case .nominal: return "Nominal"; case .fair: return "Fair"
-                  case .serious: return "Serious"; case .critical: return "Critical"
+                  case .nominal: return "Nominal"
+                  case .fair: return "Fair"
+                  case .serious: return "Serious"
+                  case .critical: return "Critical"
                   @unknown default: return "Unknown"
                   }
               }
               private func storageInfo() -> (total: Double?, free: Double?) {
                   let u = URL(fileURLWithPath: NSHomeDirectory())
                   guard let v = try? u.resourceValues(forKeys: [.volumeTotalCapacityKey, .volumeAvailableCapacityKey])
-                  else { return (nil,nil) }
+                  else { return (nil, nil) }
                   return (Double(v.volumeTotalCapacity ?? 0), Double(v.volumeAvailableCapacity ?? 0))
               }
               private func deviceInfo() -> (model: String, system: String) {
-                  var s = utsname(); uname(&s)
+                  var s = utsname()
+                  _ = uname(&s)
                   let m = withUnsafeBytes(of: s.machine) {
                       String(bytes: $0.prefix(while: { $0 != 0 }), encoding: .utf8) ?? "iPhone"
                   }
@@ -342,21 +386,33 @@ jobs:
           import SwiftUI
           @main
           struct ClearPulseApp: App {
-              var body: some Scene { WindowGroup { ContentView() } }
+              var body: some Scene {
+                  WindowGroup {
+                      ContentView()
+                  }
+              }
           }
           EOF
 
           cat > App/ContentView.swift <<'EOF'
           import SwiftUI
-          struct ContentView: View { var body: some View { DashboardView() } }
-          #Preview { ContentView() }
+          struct ContentView: View {
+              var body: some View {
+                  DashboardView()
+              }
+          }
+          #Preview {
+              ContentView()
+          }
           EOF
 
           cat > UI/MetricChart.swift <<'EOF'
           import SwiftUI
           import Charts
           struct MetricPoint: Identifiable {
-              let id = UUID(); let date: Date; let value: Double
+              let id = UUID()
+              let date: Date
+              let value: Double
           }
           struct MetricChart: View {
               let title: String
@@ -369,45 +425,61 @@ jobs:
                    yRange: ClosedRange<Double>? = nil,
                    yLabel: ((Double) -> String)? = nil,
                    color: Color = .cyan) {
-                  self.title = title; self.points = points; self.unit = unit
-                  self.yRange = yRange; self.yLabel = yLabel; self.color = color
+                  self.title = title
+                  self.points = points
+                  self.unit = unit
+                  self.yRange = yRange
+                  self.yLabel = yLabel
+                  self.color = color
               }
-              private var sorted: [MetricPoint] { points.sorted { $0.date < $1.date } }
+              private var sorted: [MetricPoint] {
+                  points.sorted { $0.date < $1.date }
+              }
+              @ViewBuilder
+              private var chartContent: some View {
+                  let base = Chart {
+                      ForEach(sorted) { p in
+                          LineMark(x: .value("Time", p.date), y: .value(unit, p.value))
+                              .interpolationMethod(.linear)
+                              .foregroundStyle(color)
+                              .lineStyle(StrokeStyle(lineWidth: 2))
+                          PointMark(x: .value("Time", p.date), y: .value(unit, p.value))
+                              .foregroundStyle(color)
+                              .symbolSize(12)
+                      }
+                  }
+                  .chartXAxis {
+                      AxisMarks(values: .automatic(desiredCount: 5)) { _ in
+                          AxisGridLine()
+                          AxisValueLabel(format: .dateTime.hour().minute())
+                      }
+                  }
+                  .chartYAxis {
+                      AxisMarks { value in
+                          AxisGridLine()
+                          AxisValueLabel {
+                              if let v = value.as(Double.self) {
+                                  Text(yLabel?(v) ?? "\(v, specifier: "%.0f") \(unit)")
+                              }
+                          }
+                      }
+                  }
+                  if let yRange {
+                      base.chartYScale(domain: yRange).frame(height: 180)
+                  } else {
+                      base.frame(height: 180)
+                  }
+              }
               var body: some View {
                   VStack(alignment: .leading, spacing: 6) {
                       Text(title).font(.headline)
                       if sorted.isEmpty {
-                          Text("No samples yet").font(.footnote).foregroundStyle(.secondary)
+                          Text("No samples yet")
+                              .font(.footnote)
+                              .foregroundStyle(.secondary)
                               .frame(maxWidth: .infinity, minHeight: 120)
                       } else {
-                          Chart {
-                              ForEach(sorted) { p in
-                                  LineMark(x: .value("Time", p.date), y: .value(unit, p.value))
-                                      .interpolationMethod(.linear)
-                                      .foregroundStyle(color)
-                                      .lineStyle(StrokeStyle(lineWidth: 2))
-                                  PointMark(x: .value("Time", p.date), y: .value(unit, p.value))
-                                      .foregroundStyle(color).symbolSize(12)
-                              }
-                          }
-                          .chartXAxis {
-                              AxisMarks(values: .automatic(desiredCount: 5)) { _ in
-                                  AxisGridLine()
-                                  AxisValueLabel(format: .dateTime.hour().minute())
-                              }
-                          }
-                          .chartYAxis {
-                              AxisMarks { value in
-                                  AxisGridLine()
-                                  AxisValueLabel {
-                                      if let v = value.as(Double.self) {
-                                          Text(yLabel?(v) ?? "\(v, specifier: "%.0f") \(unit)")
-                                      }
-                                  }
-                              }
-                          }
-                          .chartYScale(domain: yRange ?? .automatic)
-                          .frame(height: 180)
+                          chartContent
                       }
                   }
               }
@@ -427,24 +499,22 @@ jobs:
                       HStack {
                           Text("ClearPulse").font(.largeTitle.bold())
                           Spacer()
-                          Button { Task { await sample() } } label: { Image(systemName: "arrow.clockwise") }
+                          Button {
+                              Task { await sample() }
+                          } label: {
+                              Image(systemName: "arrow.clockwise")
+                          }
                       }
                       ScrollView(.horizontal, showsIndicators: false) {
                           HStack(spacing: 8) {
-                                                    ScrollView(.horizontal, showsIndicators: false) {
-                          HStack(spacing: 8) {
-                              ForEach(Array(pages.enumerated()), id: \.element.id) { i, p in
-                                  Button(p.name) { selected = i }
-                                      .padding(.horizontal, 12).padding(.vertical, 6)
-                                      .background(selected == i ? Color.secondary.opacity(0.25) : Color.clear,
-                                                  in: Capsule())
-                              }
-                          }
-                      } { i, p in
-                                  Button(p.name) { selected = i }
-                                      .padding(.horizontal, 12).padding(.vertical, 6)
-                                      .background(selected == i ? Color.secondary.opacity(0.25) : Color.clear,
-                                                  in: Capsule())
+                              ForEach(pages.indices, id: \.self) { i in
+                                  let p = pages[i]
+                                  Button(p.name) {
+                                      selected = i
+                                  }
+                                  .padding(.horizontal, 12)
+                                  .padding(.vertical, 6)
+                                  .background(selected == i ? Color.secondary.opacity(0.25) : Color.clear, in: Capsule())
                               }
                           }
                       }
@@ -453,7 +523,9 @@ jobs:
                       }
                   }
                   .padding()
-                  .task { await loop() }
+                  .task {
+                      await loop()
+                  }
               }
               private func loop() async {
                   while !Task.isCancelled {
@@ -470,7 +542,7 @@ jobs:
           }
           EOF
 
-                    cat > UI/PageDetailView.swift <<'EOF'
+          cat > UI/PageDetailView.swift <<'EOF'
           import SwiftUI
           struct PageDetailView: View {
               let page: PageDefinition
@@ -489,40 +561,77 @@ jobs:
               @ViewBuilder private var content: some View {
                   switch page.metric {
                   case "cpu":
-                      group("CPU", [("Total", pct(latest?.cpu)), ("User", pct(latest?.userCPU)),
-                                    ("System", pct(latest?.systemCPU)), ("Idle", pct(latest?.idleCPU))])
-                      MetricChart(title: "CPU usage", points: history.snapshots.compactMap { s in
-                          s.cpu.map { v in MetricPoint(date: s.timestamp, value: v) } },
-                          unit: "%", yRange: 0...100, color: .cyan)
+                      group("CPU", [
+                          ("Total", pct(latest?.cpu)),
+                          ("User", pct(latest?.userCPU)),
+                          ("System", pct(latest?.systemCPU)),
+                          ("Idle", pct(latest?.idleCPU))
+                      ])
+                      MetricChart(
+                          title: "CPU usage",
+                          points: history.snapshots.compactMap { s in
+                              s.cpu.map { v in MetricPoint(date: s.timestamp, value: v) }
+                          },
+                          unit: "%",
+                          yRange: 0...100,
+                          color: .cyan
+                      )
                   case "ram":
-                      group("Memory", [("Used", bytes(latest?.ramUsed)), ("Free", bytes(latest?.ramFree)),
-                                       ("Total", bytes(latest?.ramTotal))])
-                      MetricChart(title: "Used RAM", points: history.snapshots.compactMap { s in
-                          s.ramUsed.map { v in MetricPoint(date: s.timestamp, value: v) } },
-                          unit: "bytes", yLabel: { bytes($0) }, color: .purple)
+                      group("Memory", [
+                          ("Used", bytes(latest?.ramUsed)),
+                          ("Free", bytes(latest?.ramFree)),
+                          ("Total", bytes(latest?.ramTotal))
+                      ])
+                      MetricChart(
+                          title: "Used RAM",
+                          points: history.snapshots.compactMap { s in
+                              s.ramUsed.map { v in MetricPoint(date: s.timestamp, value: v) }
+                          },
+                          unit: "bytes",
+                          yLabel: { bytes($0) },
+                          color: .purple
+                      )
                   case "battery":
-                      group("Battery", [("Level", pct(latest?.batteryLevel)),
-                                        ("State", latest?.batteryState ?? "—"),
-                                        ("Low Power", latest?.lowPowerMode == true ? "On" : "Off")])
-                      MetricChart(title: "Battery level", points: history.snapshots.compactMap { s in
-                          s.batteryLevel.map { v in MetricPoint(date: s.timestamp, value: v) } },
-                          unit: "%", yRange: 0...100, color: .green)
+                      group("Battery", [
+                          ("Level", pct(latest?.batteryLevel)),
+                          ("State", latest?.batteryState ?? "—"),
+                          ("Low Power", latest?.lowPowerMode == true ? "On" : "Off")
+                      ])
+                      MetricChart(
+                          title: "Battery level",
+                          points: history.snapshots.compactMap { s in
+                              s.batteryLevel.map { v in MetricPoint(date: s.timestamp, value: v) }
+                          },
+                          unit: "%",
+                          yRange: 0...100,
+                          color: .green
+                      )
                   case "thermal":
-                      group("Thermal", [("State", latest?.thermalState ?? "—")])
+                      group("Thermal", [
+                          ("State", latest?.thermalState ?? "—")
+                      ])
                       Text("iOS does not expose raw temperature in °C.")
-                          .font(.footnote).foregroundStyle(.secondary)
+                          .font(.footnote)
+                          .foregroundStyle(.secondary)
                   case "storage":
-                      group("Storage", [("Total", bytes(latest?.storageTotal)),
-                                        ("Free", bytes(latest?.storageFree))])
+                      group("Storage", [
+                          ("Total", bytes(latest?.storageTotal)),
+                          ("Free", bytes(latest?.storageFree))
+                      ])
                   case "device":
-                      group("Device", [("Model", latest?.deviceModel ?? "—"),
-                                       ("System", latest?.systemVersion ?? "—"),
-                                       ("Resolution", latest?.screenResolution ?? "—")])
+                      group("Device", [
+                          ("Model", latest?.deviceModel ?? "—"),
+                          ("System", latest?.systemVersion ?? "—"),
+                          ("Resolution", latest?.screenResolution ?? "—")
+                      ])
                   default:
-                      group("Overview", [("CPU", pct(latest?.cpu)), ("RAM", bytes(latest?.ramUsed)),
-                                         ("Battery", pct(latest?.batteryLevel)),
-                                         ("Storage free", bytes(latest?.storageFree)),
-                                         ("Thermal", latest?.thermalState ?? "—")])
+                      group("Overview", [
+                          ("CPU", pct(latest?.cpu)),
+                          ("RAM", bytes(latest?.ramUsed)),
+                          ("Battery", pct(latest?.batteryLevel)),
+                          ("Storage free", bytes(latest?.storageFree)),
+                          ("Thermal", latest?.thermalState ?? "—")
+                      ])
                   }
               }
               @ViewBuilder private func group(_ t: String, _ rows: [(String, String)]) -> some View {
@@ -530,96 +639,26 @@ jobs:
                       Text(t).font(.headline)
                       ForEach(rows.indices, id: \.self) { idx in
                           let (k, v) = rows[idx]
-                          HStack { Text(k).foregroundStyle(.secondary); Spacer()
-                                   Text(v).fontWeight(.medium) }
+                          HStack {
+                              Text(k).foregroundStyle(.secondary)
+                              Spacer()
+                              Text(v).fontWeight(.medium)
+                          }
                           Divider()
                       }
                   }
                   .padding(12)
                   .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
               }
-              private func pct(_ v: Double?) -> String { guard let v else { return "—" }; return String(format: "%.1f%%", v) }
+              private func pct(_ v: Double?) -> String {
+                  guard let v else { return "—" }
+                  return String(format: "%.1f%%", v)
+              }
               private func bytes(_ v: Double?) -> String {
                   guard let v else { return "—" }
-                  if v >= 1e9 { return String(format: "%.1f GB", v/1e9) }
-                  if v >= 1e6 { return String(format: "%.1f MB", v/1e6) }
-                  if v >= 1e3 { return String(format: "%.1f KB", v/1e3) }
-                  return String(format: "%.0f B", v)
-              }
-          }
-          EOF
-          import SwiftUI
-          struct PageDetailView: View {
-              let page: PageDefinition
-              let history: MetricHistory
-              private var latest: MetricSnapshot? { history.latest }
-              var body: some View {
-                  VStack(alignment: .leading, spacing: 16) {
-                      if page.metric == "overview" {
-                          Text(AppGroup.isShared ? "App Group: shared ✅" : "App Group: NOT shared ❌")
-                              .font(.caption2)
-                              .foregroundStyle(AppGroup.isShared ? .green : .red)
-                      }
-                      content
-                  }
-              }
-              @ViewBuilder private var content: some View {
-                  switch page.metric {
-                  case "cpu":
-                      group("CPU", [("Total", pct(latest?.cpu)), ("User", pct(latest?.userCPU)),
-                                    ("System", pct(latest?.systemCPU)), ("Idle", pct(latest?.idleCPU))])
-                      MetricChart(title: "CPU usage", points: history.snapshots.compactMap {
-                          $0.cpu.map { MetricPoint(date: $0.timestamp, value: $0) } },
-                          unit: "%", yRange: 0...100, color: .cyan)
-                  case "ram":
-                      group("Memory", [("Used", bytes(latest?.ramUsed)), ("Free", bytes(latest?.ramFree)),
-                                       ("Total", bytes(latest?.ramTotal))])
-                      MetricChart(title: "Used RAM", points: history.snapshots.compactMap {
-                          $0.ramUsed.map { MetricPoint(date: $0.timestamp, value: $0) } },
-                          unit: "bytes", yLabel: { bytes($0) }, color: .purple)
-                  case "battery":
-                      group("Battery", [("Level", pct(latest?.batteryLevel)),
-                                        ("State", latest?.batteryState ?? "—"),
-                                        ("Low Power", latest?.lowPowerMode == true ? "On" : "Off")])
-                      MetricChart(title: "Battery level", points: history.snapshots.compactMap {
-                          $0.batteryLevel.map { MetricPoint(date: $0.timestamp, value: $0) } },
-                          unit: "%", yRange: 0...100, color: .green)
-                  case "thermal":
-                      group("Thermal", [("State", latest?.thermalState ?? "—")])
-                      Text("iOS does not expose raw temperature in °C.")
-                          .font(.footnote).foregroundStyle(.secondary)
-                  case "storage":
-                      group("Storage", [("Total", bytes(latest?.storageTotal)),
-                                        ("Free", bytes(latest?.storageFree))])
-                  case "device":
-                      group("Device", [("Model", latest?.deviceModel ?? "—"),
-                                       ("System", latest?.systemVersion ?? "—"),
-                                       ("Resolution", latest?.screenResolution ?? "—")])
-                  default:
-                      group("Overview", [("CPU", pct(latest?.cpu)), ("RAM", bytes(latest?.ramUsed)),
-                                         ("Battery", pct(latest?.batteryLevel)),
-                                         ("Storage free", bytes(latest?.storageFree)),
-                                         ("Thermal", latest?.thermalState ?? "—")])
-                  }
-              }
-              @ViewBuilder private func group(_ t: String, _ rows: [(String, String)]) -> some View {
-                  VStack(alignment: .leading, spacing: 6) {
-                      Text(t).font(.headline)
-                      ForEach(rows, id: \.0) { k, v in
-                          HStack { Text(k).foregroundStyle(.secondary); Spacer()
-                                   Text(v).fontWeight(.medium) }
-                          Divider()
-                      }
-                  }
-                  .padding(12)
-                  .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
-              }
-              private func pct(_ v: Double?) -> String { guard let v else { return "—" }; return String(format: "%.1f%%", v) }
-              private func bytes(_ v: Double?) -> String {
-                  guard let v else { return "—" }
-                  if v >= 1e9 { return String(format: "%.1f GB", v/1e9) }
-                  if v >= 1e6 { return String(format: "%.1f MB", v/1e6) }
-                  if v >= 1e3 { return String(format: "%.1f KB", v/1e3) }
+                  if v >= 1e9 { return String(format: "%.1f GB", v / 1e9) }
+                  if v >= 1e6 { return String(format: "%.1f MB", v / 1e6) }
+                  if v >= 1e3 { return String(format: "%.1f KB", v / 1e3) }
                   return String(format: "%.0f B", v)
               }
           }
@@ -658,8 +697,11 @@ jobs:
                   var c = MetricsStore.shared.loadConfig()
                   let v = c.pages.indices.filter { !c.pages[$0].hidden }
                   guard !v.isEmpty else { return .result() }
-                  if let p = v.firstIndex(of: c.selectedPageIndex) { c.selectedPageIndex = v[(p+1) % v.count] }
-                  else { c.selectedPageIndex = v[0] }
+                  if let p = v.firstIndex(of: c.selectedPageIndex) {
+                      c.selectedPageIndex = v[(p + 1) % v.count]
+                  } else {
+                      c.selectedPageIndex = v[0]
+                  }
                   MetricsStore.shared.saveConfig(c)
                   WidgetCenter.shared.reloadAllTimelines()
                   return .result()
@@ -669,18 +711,33 @@ jobs:
           struct ClearPulseWidgetView: View {
               var entry: WidgetEntry
               @Environment(\.widgetFamily) private var family
-              private var pages: [PageDefinition] { entry.config.pages.filter { !$0.hidden } }
-              private var current: PageDefinition? { pages[safe: entry.config.selectedPageIndex] ?? pages.first }
+              private var pages: [PageDefinition] {
+                  entry.config.pages.filter { !$0.hidden }
+              }
+              private var current: PageDefinition? {
+                  pages[safe: entry.config.selectedPageIndex] ?? pages.first
+              }
               var body: some View {
                   ZStack {
-                      LinearGradient(colors: [Color.white.opacity(0.14), Color.white.opacity(0.06), Color.black.opacity(0.25)],
-                                     startPoint: .topLeading, endPoint: .bottomTrailing)
+                      LinearGradient(
+                          colors: [
+                              Color.white.opacity(0.14),
+                              Color.white.opacity(0.06),
+                              Color.black.opacity(0.25)
+                          ],
+                          startPoint: .topLeading,
+                          endPoint: .bottomTrailing
+                      )
                       VStack(alignment: .leading, spacing: 6) {
                           HStack {
-                              Text(current?.name ?? "ClearPulse").font(.caption.bold()).lineLimit(1)
+                              Text(current?.name ?? "ClearPulse")
+                                  .font(.caption.bold())
+                                  .lineLimit(1)
                               Spacer()
-                              Button(intent: NextPageIntent()) { Image(systemName: "chevron.right") }
-                                  .buttonStyle(.plain)
+                              Button(intent: NextPageIntent()) {
+                                  Image(systemName: "chevron.right")
+                              }
+                              .buttonStyle(.plain)
                           }
                           Divider().overlay(Color.white.opacity(0.15))
                           if let s = entry.snapshot {
@@ -690,7 +747,8 @@ jobs:
                               row("Thermal", s.thermalState)
                           } else {
                               Text(AppGroup.isShared ? "Waiting for sample" : "App Group not shared")
-                                  .font(.footnote).foregroundStyle(.secondary)
+                                  .font(.footnote)
+                                  .foregroundStyle(.secondary)
                           }
                       }
                       .padding(10)
@@ -698,16 +756,21 @@ jobs:
                   .containerBackground(.clear, for: .widget)
               }
               private func row(_ k: String, _ v: String) -> some View {
-                  HStack { Text(k).font(.caption).foregroundStyle(.secondary)
-                           Spacer()
-                           Text(v).font(.caption.bold()) }
+                  HStack {
+                      Text(k).font(.caption).foregroundStyle(.secondary)
+                      Spacer()
+                      Text(v).font(.caption.bold())
+                  }
               }
-              private func pct(_ v: Double?) -> String { guard let v else { return "—" }; return String(format: "%.0f%%", v) }
+              private func pct(_ v: Double?) -> String {
+                  guard let v else { return "—" }
+                  return String(format: "%.0f%%", v)
+              }
               private func bytes(_ v: Double?) -> String {
                   guard let v else { return "—" }
-                  if v >= 1e9 { return String(format: "%.1f GB", v/1e9) }
-                  if v >= 1e6 { return String(format: "%.1f MB", v/1e6) }
-                  if v >= 1e3 { return String(format: "%.1f KB", v/1e3) }
+                  if v >= 1e9 { return String(format: "%.1f GB", v / 1e9) }
+                  if v >= 1e6 { return String(format: "%.1f MB", v / 1e6) }
+                  if v >= 1e3 { return String(format: "%.1f KB", v / 1e3) }
                   return String(format: "%.0f B", v)
               }
           }
@@ -778,8 +841,7 @@ jobs:
       - name: Package unsigned IPA
         run: |
           mkdir -p "$RUNNER_TEMP/ipa/Payload"
-          cp -R "$RUNNER_TEMP/ClearPulse.xcarchive/Products/Applications/ClearPulse.app" \
-                "$RUNNER_TEMP/ipa/Payload/"
+          cp -R "$RUNNER_TEMP/ClearPulse.xcarchive/Products/Applications/ClearPulse.app" "$RUNNER_TEMP/ipa/Payload/"
           cd "$RUNNER_TEMP/ipa"
           zip -r -q ClearPulse-unsigned.ipa Payload
           mkdir -p "$GITHUB_WORKSPACE/build"
