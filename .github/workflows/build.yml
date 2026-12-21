@@ -652,8 +652,15 @@ jobs:
           Native SwiftUI + WidgetKit system metrics app.
           EOF
 
-      - name: Select Xcode
-        run: sudo xcode-select -s /Applications/Xcode_16.2.app/Contents/Developer
+        - name: Select Xcode
+     run: |
+       if [ -d /Applications/Xcode_16.2.app ]; then
+         sudo xcode-select -s /Applications/Xcode_16.2.app/Contents/Developer
+       elif [ -d /Applications/Xcode_16.0.app ]; then
+         sudo xcode-select -s /Applications/Xcode_16.0.app/Contents/Developer
+       else
+         sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
+       fi
 
       - name: Install XcodeGen
         run: brew install xcodegen
