@@ -46,7 +46,6 @@ jobs:
               platform: iOS
               sources:
                 - path: App
-                - path: Core
                 - path: UI
                 - path: Shared
               info:
@@ -58,6 +57,10 @@ jobs:
                   UIApplicationSceneManifest:
                     UIApplicationSupportsMultipleScenes: false
                   ClearPulseAppGroup: group.com.humza.jawaid.clearpulse
+                  CFBundleURLTypes:
+                    - CFBundleURLName: com.humzajawaid.clearpulse
+                      CFBundleURLSchemes:
+                        - clearpulse
                   UISupportedInterfaceOrientations:
                     - UIInterfaceOrientationPortrait
                     - UIInterfaceOrientationLandscapeLeft
@@ -96,6 +99,7 @@ jobs:
                 base:
                   PRODUCT_BUNDLE_IDENTIFIER: com.humzajawaid.clearpulse.widget
                   APPLICATION_EXTENSION_API_ONLY: YES
+                  SWIFT_ACTIVE_COMPILATION_CONDITIONS: WIDGET_EXTENSION
           schemes:
             ClearPulse:
               build:
@@ -110,59 +114,89 @@ jobs:
 
           cat > Shared/AppGroup.swift <<'EOF'
           import Foundation
+
           public enum AppGroup {
               public static let identifier: String = {
                   (Bundle.main.object(forInfoDictionaryKey: "ClearPulseAppGroup") as? String)
                       ?? "group.com.humza.jawaid.clearpulse"
               }()
               public static let sharedDefaults: UserDefaults? = UserDefaults(suiteName: identifier)
+              public static let containerURL: URL? = FileManager.default
+                  .containerURL(forSecurityApplicationGroupIdentifier: identifier)
               public static let defaults: UserDefaults = sharedDefaults ?? UserDefaults.standard
-              public static var isShared: Bool { sharedDefaults != nil }
+              public static var isShared: Bool { sharedDefaults != nil || containerURL != nil }
           }
           EOF
 
           cat > Shared/SharedModels.swift <<'EOF'
           import Foundation
+          import SwiftUI
+
           public struct MetricSnapshot: Codable, Identifiable {
-              public let id: UUID
-              public let timestamp: Date
-              public let cpu: Double?
-              public let userCPU: Double?
-              public let systemCPU: Double?
-              public let idleCPU: Double?
-              public let perCore: [Double]
-              public let ramUsed: Double?
-              public let ramFree: Double?
-              public let ramTotal: Double?
-              public let ramActive: Double?
-              public let ramInactive: Double?
-              public let ramWired: Double?
-              public let ramCompressed: Double?
-              public let batteryLevel: Double?
-              public let batteryState: String?
-              public let lowPowerMode: Bool
-              public let thermalState: String
-              public let storageTotal: Double?
-              public let storageFree: Double?
-              public let networkType: String
-              public let uptime: Double?
-              public let deviceModel: String
-              public let systemVersion: String
-              public let screenResolution: String
+              public var id: UUID = UUID()
+              public var timestamp: Date = Date()
+              public var cpu: Double?
+              public var userCPU: Double?
+              public var systemCPU: Double?
+              public var idleCPU: Double?
+              public var perCore: [Double]?
+              public var ramUsed: Double?
+              public var ramFree: Double?
+              public var ramTotal: Double?
+              public var ramActive: Double?
+              public var ramInactive: Double?
+              public var ramWired: Double?
+              public var ramCompressed: Double?
+              public var ramFileBacked: Double?
+              public var ramPurgeable: Double?
+              public var batteryLevel: Double?
+              public var batteryState: String?
+              public var lowPowerMode: Bool?
+              public var thermalState: String?
+              public var storageTotal: Double?
+              public var storageFree: Double?
+              public var storageAvailable: Double?
+              public var networkType: String?
+              public var rxRate: Double?
+              public var txRate: Double?
+              public var downTotal: Double?
+              public var upTotal: Double?
+              public var wrx: Double?
+              public var wtx: Double?
+              public var crx: Double?
+              public var ctx: Double?
+              public var wifi4: String?
+              public var wifi6: String?
+              public var cell4: String?
+              public var cell6: String?
+              public var ipType: String?
+              public var brightness: Double?
+              public var uptime: Double?
+              public var deviceModel: String?
+              public var systemVersion: String?
+              public var screenResolution: String?
+              public var sampleIntervalMs: Double?
+
+              public init() {}
           }
+
           public struct MetricHistory: Codable {
               public var snapshots: [MetricSnapshot] = []
               public mutating func append(_ s: MetricSnapshot, limit: Int = 760) {
                   snapshots.append(s)
-                  if snapshots.count > limit { snapshots.removeFirst(snapshots.count - limit) }
+                  if snapshots.count > limit {
+                      snapshots.removeFirst(snapshots.count - limit)
+                  }
               }
               public var latest: MetricSnapshot? { snapshots.last }
           }
+
           public struct PageDefinition: Codable, Identifiable, Hashable {
               public let id: UUID
               public var name: String
               public var metric: String
               public var hidden: Bool
+
               public init(id: UUID = UUID(), name: String, metric: String, hidden: Bool = false) {
                   self.id = id
                   self.name = name
@@ -170,107 +204,306 @@ jobs:
                   self.hidden = hidden
               }
           }
+
           public struct PageConfig: Codable {
               public var pages: [PageDefinition] = PageDefinition.defaults
               public var selectedPageIndex: Int = 0
+              public var layoutMode: Int = 0
+              public init() {}
           }
+
           public extension PageDefinition {
               static let defaults: [PageDefinition] = [
                   .init(name: "Overview", metric: "overview"),
+                  .init(name: "Network", metric: "network"),
                   .init(name: "CPU", metric: "cpu"),
-                  .init(name: "RAM", metric: "ram"),
-                  .init(name: "Battery", metric: "battery"),
-                  .init(name: "Temperature", metric: "thermal"),
+                  .init(name: "Memory", metric: "ram"),
+                  .init(name: "Power", metric: "battery"),
                   .init(name: "Storage", metric: "storage"),
-                  .init(name: "Device", metric: "device")
+                  .init(name: "Device", metric: "device"),
+                  .init(name: "Temperature", metric: "thermal"),
+                  .init(name: "Screen Time", metric: "screenTime"),
+                  .init(name: "Cellular", metric: "cellular"),
+                  .init(name: "Apps", metric: "apps")
               ]
+          }
+
+          public let pageTypeTitles: [String: String] = [
+              "cpu": "CPU",
+              "ram": "RAM",
+              "battery": "Battery",
+              "rx": "Download",
+              "tx": "Upload",
+              "storage": "Storage",
+              "free": "Free RAM",
+              "wired": "Wired RAM",
+              "compressed": "Compressed RAM",
+              "available": "Available storage",
+              "used": "Used storage",
+              "user": "User CPU",
+              "kernel": "System CPU",
+              "idle": "Idle CPU",
+              "wrx": "Wi-Fi download",
+              "wtx": "Wi-Fi upload",
+              "crx": "Cell download",
+              "ctx": "Cell upload"
+          ]
+
+          public struct ScreenTimeApp: Codable, Identifiable {
+              public var id: UUID = UUID()
+              public var name: String
+              public var mins: Int
+              public init(name: String, mins: Int) {
+                  self.name = name
+                  self.mins = mins
+              }
+          }
+
+          public struct ScreenTimeDay: Codable, Identifiable {
+              public var id: UUID = UUID()
+              public var date: String
+              public var mins: Int
+              public var pickups: Int?
+              public var notifications: Int?
+              public var apps: [ScreenTimeApp] = []
+              public var t: Date = Date()
+              public init(date: String, mins: Int, pickups: Int?, notifications: Int?, apps: [ScreenTimeApp]) {
+                  self.date = date
+                  self.mins = mins
+                  self.pickups = pickups
+                  self.notifications = notifications
+                  self.apps = apps
+              }
+          }
+
+          public struct AppReportItem: Codable, Identifiable {
+              public var id: UUID = UUID()
+              public var name: String
+              public var ram: Double?
+              public var cpu: Double?
+              public var avg: Double?
+              public var span: Double?
+              public init(name: String, ram: Double?, cpu: Double?, avg: Double? = nil, span: Double? = nil) {
+                  self.name = name
+                  self.ram = ram
+                  self.cpu = cpu
+                  self.avg = avg
+                  self.span = span
+              }
+          }
+
+          public struct AppReportSummary: Codable {
+              public var t: Date = Date()
+              public var items: [AppReportItem] = []
+              public var kind: String = "memory"
+              public init() {}
           }
           EOF
 
           cat > Shared/MetricsStore.swift <<'EOF'
           import Foundation
+
           public final class MetricsStore {
               public static let shared = MetricsStore()
               private let historyKey = "metric-history"
               private let configKey = "page-config"
+              private let screenKey = "screen-time-days"
+              private let reportsKey = "app-reports"
               private let decoder: JSONDecoder
               private let encoder: JSONEncoder
+              private let maxPoints = 760
+
               private init() {
                   decoder = JSONDecoder()
                   encoder = JSONEncoder()
                   decoder.dateDecodingStrategy = .iso8601
                   encoder.dateEncodingStrategy = .iso8601
               }
-              public func save(_ s: MetricSnapshot) {
+
+              private var historyFileURL: URL? {
+                  AppGroup.containerURL?.appendingPathComponent("metric-history.json")
+              }
+
+              private var latestFileURL: URL? {
+                  AppGroup.containerURL?.appendingPathComponent("latest-snapshot.json")
+              }
+
+              public func save(_ snapshot: MetricSnapshot) {
                   var h = loadHistory()
-                  h.append(s)
-                  persist(h, key: historyKey)
+                  h.append(snapshot, limit: maxPoints)
+                  persistHistory(h)
+
+                  if let data = try? encoder.encode(snapshot) {
+                      AppGroup.defaults.set(data, forKey: "latest-metric-snapshot")
+                      if let url = latestFileURL {
+                          try? data.write(to: url, options: .atomic)
+                      }
+                  }
+                  AppGroup.defaults.synchronize()
               }
+
               public func loadHistory() -> MetricHistory {
-                  guard let d = AppGroup.defaults.data(forKey: historyKey),
-                        let h = try? decoder.decode(MetricHistory.self, from: d)
-                  else { return MetricHistory() }
-                  return h
+                  if let url = historyFileURL,
+                     let data = try? Data(contentsOf: url),
+                     let h = try? decoder.decode(MetricHistory.self, from: data),
+                     !h.snapshots.isEmpty {
+                      return h
+                  }
+                  if let data = AppGroup.defaults.data(forKey: historyKey),
+                     let h = try? decoder.decode(MetricHistory.self, from: data) {
+                      return h
+                  }
+                  return MetricHistory()
               }
+
+              private func persistHistory(_ history: MetricHistory) {
+                  if let data = try? encoder.encode(history) {
+                      AppGroup.defaults.set(data, forKey: historyKey)
+                      if let url = historyFileURL {
+                          try? data.write(to: url, options: .atomic)
+                      }
+                  }
+              }
+
+              public func latestSnapshot() -> MetricSnapshot? {
+                  if let url = latestFileURL,
+                     let data = try? Data(contentsOf: url),
+                     let s = try? decoder.decode(MetricSnapshot.self, from: data) {
+                      return s
+                  }
+                  if let data = AppGroup.defaults.data(forKey: "latest-metric-snapshot"),
+                     let s = try? decoder.decode(MetricSnapshot.self, from: data) {
+                      return s
+                  }
+                  return loadHistory().latest
+              }
+
               public func loadConfig() -> PageConfig {
-                  guard let d = AppGroup.defaults.data(forKey: configKey),
-                        let c = try? decoder.decode(PageConfig.self, from: d)
+                  guard let data = AppGroup.defaults.data(forKey: configKey),
+                        let c = try? decoder.decode(PageConfig.self, from: data)
                   else { return PageConfig() }
                   return c
               }
-              public func saveConfig(_ c: PageConfig) { persist(c, key: configKey) }
-              private func persist<T: Encodable>(_ v: T, key: String) {
-                  guard let d = try? encoder.encode(v) else { return }
-                  AppGroup.defaults.set(d, forKey: key)
-                  AppGroup.defaults.synchronize()
+
+              public func saveConfig(_ config: PageConfig) {
+                  if let data = try? encoder.encode(config) {
+                      AppGroup.defaults.set(data, forKey: configKey)
+                      AppGroup.defaults.synchronize()
+                  }
+              }
+
+              public func loadScreenDays() -> [ScreenTimeDay] {
+                  guard let data = AppGroup.defaults.data(forKey: screenKey),
+                        let list = try? decoder.decode([ScreenTimeDay].self, from: data)
+                  else { return [] }
+                  return list.sorted { $0.date < $1.date }
+              }
+
+              public func saveScreenDay(_ day: ScreenTimeDay) {
+                  var list = loadScreenDays().filter { $0.date != day.date }
+                  list.append(day)
+                  list.sort { $0.date < $1.date }
+                  if let data = try? encoder.encode(list) {
+                      AppGroup.defaults.set(data, forKey: screenKey)
+                      AppGroup.defaults.synchronize()
+                  }
+              }
+
+              public func loadAppReports() -> [AppReportSummary] {
+                  guard let data = AppGroup.defaults.data(forKey: reportsKey),
+                        let list = try? decoder.decode([AppReportSummary].self, from: data)
+                  else { return [] }
+                  return list
+              }
+
+              public func saveAppReport(_ report: AppReportSummary) {
+                  var list = loadAppReports()
+                  list.insert(report, at: 0)
+                  if list.count > 10 { list = Array(list.prefix(10)) }
+                  if let data = try? encoder.encode(list) {
+                      AppGroup.defaults.set(data, forKey: reportsKey)
+                      AppGroup.defaults.synchronize()
+                  }
               }
           }
           EOF
 
-          cat > Core/MetricsCollector.swift <<'EOF'
+          cat > Shared/MetricsCollector.swift <<'EOF'
           import Foundation
           import Darwin
           import UIKit
+
           final class MetricsCollector {
-              private var prevTotal: UInt64 = 0
-              private var prevIdle: UInt64 = 0
-              private var prevUser: UInt64 = 0
-              private var prevSystem: UInt64 = 0
+              private let defaults = AppGroup.defaults
+
               func collect() -> MetricSnapshot {
                   let cpu = cpuUsage()
                   let mem = memoryInfo()
                   let bat = batteryInfo()
                   let sto = storageInfo()
+                  let net = networkInfo()
                   let dev = deviceInfo()
-                  return MetricSnapshot(
-                      id: UUID(),
-                      timestamp: Date(),
-                      cpu: cpu.total,
-                      userCPU: cpu.user,
-                      systemCPU: cpu.system,
-                      idleCPU: cpu.idle,
-                      perCore: cpu.perCore,
-                      ramUsed: mem.used,
-                      ramFree: mem.free,
-                      ramTotal: mem.total,
-                      ramActive: mem.active,
-                      ramInactive: mem.inactive,
-                      ramWired: mem.wired,
-                      ramCompressed: mem.compressed,
-                      batteryLevel: bat.level,
-                      batteryState: bat.state,
-                      lowPowerMode: ProcessInfo.processInfo.isLowPowerModeEnabled,
-                      thermalState: thermalName(ProcessInfo.processInfo.thermalState),
-                      storageTotal: sto.total,
-                      storageFree: sto.free,
-                      networkType: "Wi-Fi / Cellular",
-                      uptime: ProcessInfo.processInfo.systemUptime,
-                      deviceModel: dev.model,
-                      systemVersion: dev.system,
-                      screenResolution: "\(Int(UIScreen.main.bounds.width * UIScreen.main.scale)) × \(Int(UIScreen.main.bounds.height * UIScreen.main.scale))"
-                  )
+                  let bright: Double?
+
+                  #if !WIDGET_EXTENSION
+                  let screen = UIScreen.main
+                  let res = "\(Int(screen.bounds.width * screen.scale)) × \(Int(screen.bounds.height * screen.scale))"
+                  let b = Double(screen.brightness * 100)
+                  defaults.set(res, forKey: "saved-screen-res")
+                  defaults.set(b, forKey: "saved-brightness")
+                  bright = b
+                  #else
+                  bright = defaults.object(forKey: "saved-brightness") as? Double
+                  let res = defaults.string(forKey: "saved-screen-res") ?? dev.resolution
+                  #endif
+
+                  var s = MetricSnapshot()
+                  s.timestamp = Date()
+                  s.cpu = cpu.total
+                  s.userCPU = cpu.user
+                  s.systemCPU = cpu.system
+                  s.idleCPU = cpu.idle
+                  s.perCore = cpu.perCore
+                  s.ramUsed = mem.used
+                  s.ramFree = mem.free
+                  s.ramTotal = mem.total
+                  s.ramActive = mem.active
+                  s.ramInactive = mem.inactive
+                  s.ramWired = mem.wired
+                  s.ramCompressed = mem.compressed
+                  s.ramFileBacked = mem.fileBacked
+                  s.ramPurgeable = mem.purgeable
+                  s.batteryLevel = bat.level
+                  s.batteryState = bat.state
+                  s.lowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
+                  s.thermalState = thermalName(ProcessInfo.processInfo.thermalState)
+                  s.storageTotal = sto.total
+                  s.storageFree = sto.free
+                  s.storageAvailable = sto.available
+                  s.networkType = net.type
+                  s.rxRate = net.rx
+                  s.txRate = net.tx
+                  s.downTotal = net.down
+                  s.upTotal = net.up
+                  s.wrx = net.wrx
+                  s.wtx = net.wtx
+                  s.crx = net.crx
+                  s.ctx = net.ctx
+                  s.wifi4 = net.wifi4
+                  s.wifi6 = net.wifi6
+                  s.cell4 = net.cell4
+                  s.cell6 = net.cell6
+                  s.ipType = net.ipType
+                  s.brightness = bright
+                  s.uptime = ProcessInfo.processInfo.systemUptime
+                  s.deviceModel = dev.model
+                  s.systemVersion = dev.system
+                  s.screenResolution = res
+                  s.sampleIntervalMs = cpu.intervalMs
+                  return s
               }
-              private func cpuUsage() -> (total: Double?, user: Double?, system: Double?, idle: Double?, perCore: [Double]) {
+
+              private func cpuUsage() -> (total: Double?, user: Double?, system: Double?, idle: Double?, perCore: [Double], intervalMs: Double?) {
                   var info = host_cpu_load_info_data_t()
                   var count = mach_msg_type_number_t(MemoryLayout<host_cpu_load_info_data_t>.size / MemoryLayout<integer_t>.size)
                   let r = withUnsafeMutablePointer(to: &info) {
@@ -278,54 +511,95 @@ jobs:
                           host_statistics(mach_host_self(), HOST_CPU_LOAD_INFO, $0, &count)
                       }
                   }
-                  guard r == KERN_SUCCESS else { return (nil, nil, nil, nil, []) }
-                  let u = UInt64(info.cpu_ticks.0)
-                  let s = UInt64(info.cpu_ticks.1)
-                  let id = UInt64(info.cpu_ticks.2)
-                  let n = UInt64(info.cpu_ticks.3)
+                  guard r == KERN_SUCCESS else { return (nil, nil, nil, nil, [], nil) }
+
+                  let u = Double(info.cpu_ticks.0)
+                  let s = Double(info.cpu_ticks.1)
+                  let id = Double(info.cpu_ticks.2)
+                  let n = Double(info.cpu_ticks.3)
                   let total = u + s + id + n
+                  let now = Date().timeIntervalSince1970
+
+                  let prevT = defaults.double(forKey: "cpu-prev-t")
+                  let prevU = defaults.double(forKey: "cpu-prev-u")
+                  let prevS = defaults.double(forKey: "cpu-prev-s")
+                  let prevI = defaults.double(forKey: "cpu-prev-i")
+                  let prevN = defaults.double(forKey: "cpu-prev-n")
+                  let prevTotal = prevU + prevS + prevI + prevN
+
+                  defaults.set(now, forKey: "cpu-prev-t")
+                  defaults.set(u, forKey: "cpu-prev-u")
+                  defaults.set(s, forKey: "cpu-prev-s")
+                  defaults.set(id, forKey: "cpu-prev-i")
+                  defaults.set(n, forKey: "cpu-prev-n")
+                  defaults.synchronize()
+
                   let per = perCore()
                   guard prevTotal > 0, total > prevTotal else {
-                      prevTotal = total
-                      prevIdle = id
-                      prevUser = u + n
-                      prevSystem = s
-                      return (nil, nil, nil, nil, per)
+                      return (nil, nil, nil, nil, per, nil)
                   }
-                  let dT = Double(total - prevTotal)
-                  let dU = Double((u + n) - prevUser)
-                  let dS = Double(s - prevSystem)
-                  let dI = Double(id - prevIdle)
-                  prevTotal = total
-                  prevIdle = id
-                  prevUser = u + n
-                  prevSystem = s
-                  guard dT > 0 else { return (nil, nil, nil, nil, per) }
-                  let uP = dU / dT * 100
+                  let dT = total - prevTotal
+                  let dU = max(0, u - prevU)
+                  let dS = max(0, s - prevS)
+                  let dI = max(0, id - prevI)
+                  let dN = max(0, n - prevN)
+                  let dActive = dU + dS + dN
+                  guard dT > 0 else { return (nil, nil, nil, nil, per, nil) }
+                  let uP = (dU + dN) / dT * 100
                   let sP = dS / dT * 100
                   let iP = dI / dT * 100
-                  return (max(0, 100 - iP), uP, sP, iP, per)
+                  let tot = min(100, max(0, dActive / dT * 100))
+                  let interval = prevT > 0 ? max(0, (now - prevT) * 1000) : nil
+                  return (tot, uP, sP, iP, per, interval)
               }
+
               private func perCore() -> [Double] {
                   var info: processor_info_array_t?
                   var count: mach_msg_type_number_t = 0
                   var cores: natural_t = 0
                   guard host_processor_info(mach_host_self(), PROCESSOR_CPU_LOAD_INFO, &cores, &info, &count) == KERN_SUCCESS, let info else { return [] }
-                  var out: [Double] = []
+                  var totals: [Double] = []
+                  var actives: [Double] = []
                   let stride = Int(CPU_STATE_MAX)
                   for i in 0..<Int(cores) {
                       let b = i * stride
-                      let u = UInt64(info[b + Int(CPU_STATE_USER)])
-                      let s = UInt64(info[b + Int(CPU_STATE_SYSTEM)])
-                      let n = UInt64(info[b + Int(CPU_STATE_NICE)])
-                      let id = UInt64(info[b + Int(CPU_STATE_IDLE)])
-                      let t = u + s + n + id
-                      out.append(t > 0 ? Double(u + s + n) / Double(t) * 100 : 0)
+                      let u = Double(info[b + Int(CPU_STATE_USER)])
+                      let s = Double(info[b + Int(CPU_STATE_SYSTEM)])
+                      let n = Double(info[b + Int(CPU_STATE_NICE)])
+                      let id = Double(info[b + Int(CPU_STATE_IDLE)])
+                      totals.append(u + s + n + id)
+                      actives.append(u + s + n)
                   }
                   vm_deallocate(mach_task_self_, vm_address_t(UInt(bitPattern: UnsafeRawPointer(info))), vm_size_t(count) * vm_size_t(MemoryLayout<integer_t>.size))
+
+                  let prevTotals = defaults.array(forKey: "cpu-core-totals") as? [Double] ?? []
+                  let prevActives = defaults.array(forKey: "cpu-core-actives") as? [Double] ?? []
+                  defaults.set(totals, forKey: "cpu-core-totals")
+                  defaults.set(actives, forKey: "cpu-core-actives")
+                  defaults.synchronize()
+
+                  var out: [Double] = []
+                  if prevTotals.count == totals.count, prevActives.count == actives.count {
+                      for i in 0..<totals.count {
+                          let dt = totals[i] - prevTotals[i]
+                          let da = actives[i] - prevActives[i]
+                          if dt > 0 {
+                              out.append(min(100, max(0, da / dt * 100)))
+                          } else if totals[i] > 0 {
+                              out.append(actives[i] / totals[i] * 100)
+                          } else {
+                              out.append(0)
+                          }
+                      }
+                  } else {
+                      for i in 0..<totals.count {
+                          out.append(totals[i] > 0 ? actives[i] / totals[i] * 100 : 0)
+                      }
+                  }
                   return out
               }
-              private func memoryInfo() -> (used: Double?, free: Double?, total: Double?, active: Double?, inactive: Double?, wired: Double?, compressed: Double?) {
+
+              private func memoryInfo() -> (used: Double?, free: Double?, total: Double?, active: Double?, inactive: Double?, wired: Double?, compressed: Double?, fileBacked: Double?, purgeable: Double?) {
                   let total = Double(ProcessInfo.processInfo.physicalMemory)
                   var stats = vm_statistics64_data_t()
                   var count = mach_msg_type_number_t(MemoryLayout<vm_statistics64_data_t>.size / MemoryLayout<integer_t>.size)
@@ -334,17 +608,21 @@ jobs:
                           host_statistics64(mach_host_self(), HOST_VM_INFO64, $0, &count)
                       }
                   }
-                  guard r == KERN_SUCCESS else { return (nil, nil, total, nil, nil, nil, nil) }
+                  guard r == KERN_SUCCESS else { return (nil, nil, total, nil, nil, nil, nil, nil, nil) }
                   var ps: vm_size_t = 0
                   host_page_size(mach_host_self(), &ps)
                   let p = Double(ps)
-                  let a = Double(stats.active_count) * p
-                  let i = Double(stats.inactive_count) * p
-                  let w = Double(stats.wire_count) * p
-                  let c = Double(stats.compressor_page_count) * p
-                  let f = Double(stats.free_count) * p
-                  return (max(0, total - f - i), f, total, a, i, w, c)
+                  let active = Double(stats.active_count) * p
+                  let inactive = Double(stats.inactive_count) * p
+                  let wired = Double(stats.wire_count) * p
+                  let compressed = Double(stats.compressor_page_count) * p
+                  let free = Double(stats.free_count) * p
+                  let fileBacked = Double(stats.external_page_count) * p
+                  let purgeable = Double(stats.purgeable_count) * p
+                  let used = active + wired + compressed
+                  return (used, free, total, active, inactive, wired, compressed, fileBacked, purgeable)
               }
+
               private func batteryInfo() -> (level: Double?, state: String?) {
                   UIDevice.current.isBatteryMonitoringEnabled = true
                   let r = UIDevice.current.batteryLevel
@@ -358,6 +636,7 @@ jobs:
                   }
                   return (lvl, s)
               }
+
               private func thermalName(_ s: ProcessInfo.ThermalState) -> String {
                   switch s {
                   case .nominal: return "Nominal"
@@ -367,25 +646,137 @@ jobs:
                   @unknown default: return "Unknown"
                   }
               }
-              private func storageInfo() -> (total: Double?, free: Double?) {
+
+              private func storageInfo() -> (total: Double?, free: Double?, available: Double?) {
                   let u = URL(fileURLWithPath: NSHomeDirectory())
-                  guard let v = try? u.resourceValues(forKeys: [.volumeTotalCapacityKey, .volumeAvailableCapacityKey])
-                  else { return (nil, nil) }
-                  return (Double(v.volumeTotalCapacity ?? 0), Double(v.volumeAvailableCapacity ?? 0))
+                  guard let v = try? u.resourceValues(forKeys: [.volumeTotalCapacityKey, .volumeAvailableCapacityKey, .volumeAvailableCapacityForImportantUsageKey])
+                  else { return (nil, nil, nil) }
+                  let total = Double(v.volumeTotalCapacity ?? 0)
+                  let free = Double(v.volumeAvailableCapacity ?? 0)
+                  var avail: Double? = nil
+                  if let a = v.volumeAvailableCapacityForImportantUsage {
+                      avail = Double(a)
+                  }
+                  return (total, free, avail)
               }
-              private func deviceInfo() -> (model: String, system: String) {
+
+              private func networkInfo() -> (type: String, rx: Double?, tx: Double?, down: Double?, up: Double?, wrx: Double?, wtx: Double?, crx: Double?, ctx: Double?, wifi4: String?, wifi6: String?, cell4: String?, cell6: String?, ipType: String?) {
+                  var ifaddr: UnsafeMutablePointer<ifaddrs>?
+                  guard getifaddrs(&ifaddr) == 0, let first = ifaddr else {
+                      return ("No link", nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+                  }
+                  defer { freeifaddrs(ifaddr) }
+
+                  var wIn = 0.0, wOut = 0.0, cIn = 0.0, cOut = 0.0
+                  var wifi4: String? = nil, wifi6: String? = nil
+                  var cell4: String? = nil, cell6: String? = nil
+
+                  var ptr: UnsafeMutablePointer<ifaddrs>? = first
+                  while let p = ptr {
+                      let ifa = p.pointee
+                      let name = String(cString: ifa.ifa_name)
+                      if let addr = ifa.ifa_addr {
+                          let family = Int32(addr.pointee.sa_family)
+                          if family == AF_LINK, let dataPtr = ifa.ifa_data {
+                              let data = dataPtr.assumingMemoryBound(to: if_data.self).pointee
+                              if name == "en0" {
+                                  wIn = Double(data.ifi_ibytes)
+                                  wOut = Double(data.ifi_obytes)
+                              } else if name == "pdp_ip0" {
+                                  cIn = Double(data.ifi_ibytes)
+                                  cOut = Double(data.ifi_obytes)
+                              }
+                          } else if family == AF_INET || family == AF_INET6 {
+                              var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+                              if getnameinfo(addr, socklen_t(addr.pointee.sa_len), &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST) == 0 {
+                                  let ip = String(cString: host)
+                                  if name == "en0" {
+                                      if family == AF_INET { wifi4 = ip } else { wifi6 = ip }
+                                  } else if name == "pdp_ip0" {
+                                      if family == AF_INET { cell4 = ip } else { cell6 = ip }
+                                  }
+                              }
+                          }
+                      }
+                      ptr = ifa.ifa_next
+                  }
+
+                  let now = Date().timeIntervalSince1970
+                  let prevT = defaults.double(forKey: "net-prev-t")
+                  let prevWIn = defaults.double(forKey: "net-prev-win")
+                  let prevWOut = defaults.double(forKey: "net-prev-wout")
+                  let prevCIn = defaults.double(forKey: "net-prev-cin")
+                  let prevCOut = defaults.double(forKey: "net-prev-cout")
+
+                  var rxRate: Double? = nil
+                  var txRate: Double? = nil
+                  if prevT > 0, now > prevT, now - prevT < 300 {
+                      let dt = now - prevT
+                      let dw = max(0, wIn - prevWIn) + max(0, cIn - prevCIn)
+                      let du = max(0, wOut - prevWOut) + max(0, cOut - prevCOut)
+                      rxRate = dw / dt
+                      txRate = du / dt
+                  }
+                  defaults.set(now, forKey: "net-prev-t")
+                  defaults.set(wIn, forKey: "net-prev-win")
+                  defaults.set(wOut, forKey: "net-prev-wout")
+                  defaults.set(cIn, forKey: "net-prev-cin")
+                  defaults.set(cOut, forKey: "net-prev-cout")
+
+                  let sessT = defaults.double(forKey: "net-session-t")
+                  if sessT == 0 || now - sessT > 8 * 86400 {
+                      defaults.set(now, forKey: "net-session-t")
+                      defaults.set(wIn, forKey: "net-session-win")
+                      defaults.set(wOut, forKey: "net-session-wout")
+                      defaults.set(cIn, forKey: "net-session-cin")
+                      defaults.set(cOut, forKey: "net-session-cout")
+                  }
+                  let baseWIn = defaults.double(forKey: "net-session-win")
+                  let baseWOut = defaults.double(forKey: "net-session-wout")
+                  let baseCIn = defaults.double(forKey: "net-session-cin")
+                  let baseCOut = defaults.double(forKey: "net-session-cout")
+
+                  let wrx = max(0, wIn - baseWIn)
+                  let wtx = max(0, wOut - baseWOut)
+                  let crx = max(0, cIn - baseCIn)
+                  let ctx = max(0, cOut - baseCOut)
+                  let downTotal = wrx + crx
+                  let upTotal = wtx + ctx
+
+                  var type = "No link"
+                  let hasW = wifi4 != nil || wifi6 != nil || wIn > 0 || wOut > 0
+                  let hasC = cell4 != nil || cell6 != nil || cIn > 0 || cOut > 0
+                  if hasW && hasC { type = "Wi-Fi + Cellular" }
+                  else if hasW { type = "Wi-Fi" }
+                  else if hasC { type = "Cellular" }
+
+                  var ipType = "—"
+                  let has4 = wifi4 != nil || cell4 != nil
+                  let has6 = wifi6 != nil || cell6 != nil
+                  if has4 && has6 { ipType = "IPv4 + IPv6" }
+                  else if has4 { ipType = "IPv4" }
+                  else if has6 { ipType = "IPv6" }
+
+                  defaults.synchronize()
+                  return (type, rxRate, txRate, downTotal, upTotal, wrx, wtx, crx, ctx, wifi4, wifi6, cell4, cell6, ipType)
+              }
+
+              private func deviceInfo() -> (model: String, system: String, resolution: String) {
                   var s = utsname()
                   _ = uname(&s)
-                  let m = withUnsafeBytes(of: s.machine) {
+                  let machine = withUnsafeBytes(of: s.machine) {
                       String(bytes: $0.prefix(while: { $0 != 0 }), encoding: .utf8) ?? "iPhone"
                   }
-                  return (m, "\(UIDevice.current.systemName) \(UIDevice.current.systemVersion)")
+                  let v = ProcessInfo.processInfo.operatingSystemVersion
+                  let system = "iOS \(v.majorVersion).\(v.minorVersion).\(v.patchVersion)"
+                  return (machine, system, "—")
               }
           }
           EOF
 
           cat > App/ClearPulseApp.swift <<'EOF'
           import SwiftUI
+
           @main
           struct ClearPulseApp: App {
               var body: some Scene {
@@ -398,24 +789,24 @@ jobs:
 
           cat > App/ContentView.swift <<'EOF'
           import SwiftUI
+
           struct ContentView: View {
               var body: some View {
                   DashboardView()
               }
-          }
-          #Preview {
-              ContentView()
           }
           EOF
 
           cat > UI/MetricChart.swift <<'EOF'
           import SwiftUI
           import Charts
+
           struct MetricPoint: Identifiable {
               let id = UUID()
               let date: Date
               let value: Double
           }
+
           struct MetricChart: View {
               let title: String
               let points: [MetricPoint]
@@ -423,6 +814,7 @@ jobs:
               let yRange: ClosedRange<Double>?
               let yLabel: ((Double) -> String)?
               let color: Color
+
               init(title: String, points: [MetricPoint], unit: String,
                    yRange: ClosedRange<Double>? = nil,
                    yLabel: ((Double) -> String)? = nil,
@@ -434,18 +826,21 @@ jobs:
                   self.yLabel = yLabel
                   self.color = color
               }
+
               private var sorted: [MetricPoint] {
                   points.sorted { $0.date < $1.date }
               }
+
               private func formatY(_ v: Double) -> String {
-                  if let yLabel {
-                      return yLabel(v)
-                  }
+                  if let yLabel { return yLabel(v) }
                   return String(format: "%.0f %@", v, unit)
               }
+
               var body: some View {
                   VStack(alignment: .leading, spacing: 6) {
-                      Text(title).font(.headline)
+                      Text(title)
+                          .font(.subheadline.weight(.semibold))
+                          .foregroundStyle(.white)
                       if sorted.isEmpty {
                           Text("No samples yet")
                               .font(.footnote)
@@ -461,9 +856,22 @@ jobs:
                       }
                   }
               }
+
               private var chart: some View {
                   Chart {
                       ForEach(sorted) { p in
+                          AreaMark(
+                              x: .value("Time", p.date),
+                              y: .value(unit, p.value)
+                          )
+                          .interpolationMethod(.linear)
+                          .foregroundStyle(
+                              LinearGradient(
+                                  colors: [color.opacity(0.28), color.opacity(0.02)],
+                                  startPoint: .top,
+                                  endPoint: .bottom
+                              )
+                          )
                           LineMark(
                               x: .value("Time", p.date),
                               y: .value(unit, p.value)
@@ -476,21 +884,24 @@ jobs:
                               y: .value(unit, p.value)
                           )
                           .foregroundStyle(color)
-                          .symbolSize(12)
+                          .symbolSize(16)
                       }
                   }
                   .chartXAxis {
                       AxisMarks(values: .automatic(desiredCount: 5)) { _ in
-                          AxisGridLine()
+                          AxisGridLine().foregroundStyle(Color.white.opacity(0.10))
                           AxisValueLabel(format: .dateTime.hour().minute())
+                              .foregroundStyle(Color.white.opacity(0.55))
                       }
                   }
                   .chartYAxis {
                       AxisMarks { value in
-                          AxisGridLine()
+                          AxisGridLine().foregroundStyle(Color.white.opacity(0.10))
                           AxisValueLabel {
                               if let v = value.as(Double.self) {
                                   Text(formatY(v))
+                                      .font(.caption2)
+                                      .foregroundStyle(Color.white.opacity(0.55))
                               }
                           }
                       }
@@ -502,207 +913,1074 @@ jobs:
           cat > UI/DashboardView.swift <<'EOF'
           import SwiftUI
           import WidgetKit
+
           struct DashboardView: View {
               @State private var history: MetricHistory = MetricsStore.shared.loadHistory()
+              @State private var config: PageConfig = MetricsStore.shared.loadConfig()
               @State private var selected = 0
               @State private var collector = MetricsCollector()
-              private let pages = PageDefinition.defaults
+              @State private var detailPart = 0
+              @State private var showEditor = false
+              @State private var showScreenTimeSheet = false
+
+              private var visiblePages: [PageDefinition] {
+                  let vis = config.pages.filter { !$0.hidden }
+                  return vis.isEmpty ? [PageDefinition.defaults[0]] : vis
+              }
+
+              private var currentPage: PageDefinition {
+                  visiblePages[min(max(selected, 0), visiblePages.count - 1)]
+              }
+
+              private let layouts = ["Both", "Numbers", "Bars", "Graphs"]
+
               var body: some View {
-                  VStack(alignment: .leading, spacing: 12) {
-                      HStack {
-                          Text("ClearPulse").font(.largeTitle.bold())
-                          Spacer()
-                          Button {
-                              Task { await sample() }
-                          } label: {
-                              Image(systemName: "arrow.clockwise")
+                  ZStack {
+                      backgroundGlow
+                      ScrollView {
+                          VStack(alignment: .leading, spacing: 12) {
+                              header
+                              pagePills
+                              PageDetailView(
+                                  page: currentPage,
+                                  history: history,
+                                  layoutMode: config.layoutMode,
+                                  detailPart: $detailPart,
+                                  onOpenScreenTime: { showScreenTimeSheet = true }
+                              )
                           }
+                          .padding(.horizontal, 14)
+                          .padding(.top, 8)
+                          .padding(.bottom, 24)
                       }
-                      ScrollView(.horizontal, showsIndicators: false) {
-                          HStack(spacing: 8) {
-                              ForEach(pages.indices, id: \.self) { i in
-                                  let p = pages[i]
-                                  Button(p.name) {
-                                      selected = i
-                                  }
-                                  .padding(.horizontal, 12)
-                                  .padding(.vertical, 6)
-                                  .background(selected == i ? Color.secondary.opacity(0.25) : Color.clear, in: Capsule())
+                  }
+                  .preferredColorScheme(.dark)
+                  .task {
+                      selected = min(max(config.selectedPageIndex, 0), max(visiblePages.count - 1, 0))
+                      await samplingLoop()
+                  }
+                  .onOpenURL { url in
+                      handleURL(url)
+                  }
+                  .sheet(isPresented: $showEditor) {
+                      PageEditorView(config: $config, selected: $selected)
+                  }
+                  .sheet(isPresented: $showScreenTimeSheet) {
+                      ScreenTimeEntryView()
+                  }
+              }
+
+              private var backgroundGlow: some View {
+                  ZStack {
+                      Color.black.ignoresSafeArea()
+                      RadialGradient(
+                          colors: [Color(red: 0, green: 0.35, blue: 0.65).opacity(0.35), .clear],
+                          center: .topLeading,
+                          startRadius: 20,
+                          endRadius: 420
+                      )
+                      .ignoresSafeArea()
+                      RadialGradient(
+                          colors: [Color(red: 0.45, green: 0.1, blue: 0.65).opacity(0.28), .clear],
+                          center: .bottomTrailing,
+                          startRadius: 30,
+                          endRadius: 480
+                      )
+                      .ignoresSafeArea()
+                  }
+              }
+
+              private var header: some View {
+                  HStack(spacing: 10) {
+                      Text("DuoControl")
+                          .font(.system(size: 28, weight: .bold))
+                          .foregroundStyle(.white)
+                      Spacer()
+                      Menu {
+                          ForEach(layouts.indices, id: \.self) { idx in
+                              Button {
+                                  config.layoutMode = idx
+                                  MetricsStore.shared.saveConfig(config)
+                              } label: {
+                                  Label(layouts[idx], systemImage: config.layoutMode == idx ? "checkmark" : "square.grid.2x2")
+                              }
+                          }
+                      } label: {
+                          Image(systemName: "square.grid.2x2")
+                              .font(.system(size: 17, weight: .semibold))
+                              .foregroundStyle(Color(red: 0.56, green: 0.81, blue: 1.0))
+                              .frame(width: 34, height: 34)
+                              .background(Color.white.opacity(0.10), in: Circle())
+                      }
+                      Button {
+                          showEditor = true
+                      } label: {
+                          Image(systemName: "slider.horizontal.3")
+                              .font(.system(size: 17, weight: .semibold))
+                              .foregroundStyle(Color(red: 0.56, green: 0.81, blue: 1.0))
+                              .frame(width: 34, height: 34)
+                              .background(Color.white.opacity(0.10), in: Circle())
+                      }
+                      Button {
+                          Task { await sample() }
+                      } label: {
+                          Image(systemName: "arrow.clockwise")
+                              .font(.system(size: 17, weight: .semibold))
+                              .foregroundStyle(Color(red: 0.56, green: 0.81, blue: 1.0))
+                              .frame(width: 34, height: 34)
+                              .background(Color.white.opacity(0.10), in: Circle())
+                      }
+                  }
+              }
+
+              private var pagePills: some View {
+                  ScrollView(.horizontal, showsIndicators: false) {
+                      HStack(spacing: 8) {
+                          ForEach(visiblePages.indices, id: \.self) { i in
+                              let p = visiblePages[i]
+                              Button {
+                                  selected = i
+                                  detailPart = 0
+                                  config.selectedPageIndex = i
+                                  MetricsStore.shared.saveConfig(config)
+                              } label: {
+                                  Text(p.name)
+                                      .font(.system(size: 15, weight: .semibold))
+                                      .foregroundStyle(selected == i ? Color.white : Color(red: 0.56, green: 0.81, blue: 1.0))
+                                      .padding(.horizontal, 16)
+                                      .padding(.vertical, 9)
+                                      .background(
+                                          selected == i ? Color.white.opacity(0.18) : Color.clear,
+                                          in: Capsule()
+                                      )
                               }
                           }
                       }
-                      ScrollView {
-                          PageDetailView(page: pages[selected], history: history)
-                      }
-                  }
-                  .padding()
-                  .task {
-                      await loop()
+                      .padding(.vertical, 2)
                   }
               }
-              private func loop() async {
+
+              private func samplingLoop() async {
                   while !Task.isCancelled {
                       await sample()
                       try? await Task.sleep(nanoseconds: 5_000_000_000)
                   }
               }
+
               private func sample() async {
                   let s = collector.collect()
                   MetricsStore.shared.save(s)
                   history = MetricsStore.shared.loadHistory()
                   WidgetCenter.shared.reloadAllTimelines()
               }
+
+              private func handleURL(_ url: URL) {
+                  guard url.scheme == "clearpulse" else { return }
+                  let target = url.lastPathComponent.lowercased()
+                  if let idx = visiblePages.firstIndex(where: { $0.metric.lowercased() == target || $0.name.lowercased() == target }) {
+                      selected = idx
+                      detailPart = 0
+                  }
+              }
           }
           EOF
 
           cat > UI/PageDetailView.swift <<'EOF'
           import SwiftUI
+          import UniformTypeIdentifiers
+
+          struct InfoRow: Identifiable {
+              let id = UUID()
+              let key: String
+              let value: String
+              let meter: Double?
+              let tint: Color
+              init(_ key: String, _ value: String, meter: Double? = nil, tint: Color = .white) {
+                  self.key = key
+                  self.value = value
+                  self.meter = meter
+                  self.tint = tint
+              }
+          }
+
+          struct DetailPanel: Identifiable {
+              let id = UUID()
+              let title: String
+              let rows: [InfoRow]
+          }
+
           struct PageDetailView: View {
               let page: PageDefinition
               let history: MetricHistory
-              private var latest: MetricSnapshot? { history.latest }
+              let layoutMode: Int
+              @Binding var detailPart: Int
+              var onOpenScreenTime: () -> Void
+
+              @State private var showImporter = false
+              @State private var importNotice = ""
+
+              private var latest: MetricSnapshot? {
+                  history.latest
+              }
+
+              private var isLive: Bool {
+                  guard let t = latest?.timestamp else { return false }
+                  return Date().timeIntervalSince(t) < 20
+              }
+
               var body: some View {
-                  VStack(alignment: .leading, spacing: 16) {
-                      if page.metric == "overview" {
-                          Text(AppGroup.isShared ? "App Group: shared ✅" : "App Group: NOT shared ❌")
-                              .font(.caption2)
-                              .foregroundStyle(AppGroup.isShared ? .green : .red)
+                  let panels = buildPanels()
+                  VStack(alignment: .leading, spacing: 12) {
+                      glassCard {
+                          VStack(alignment: .leading, spacing: 12) {
+                              cardHeader
+                              Divider().overlay(Color.white.opacity(0.12))
+                              if detailPart > 0, detailPart <= panels.count {
+                                  detailView(panels[detailPart - 1], total: panels.count)
+                              } else {
+                                  summaryContent
+                                  if layoutMode != 1 && layoutMode != 2 {
+                                      chartSection
+                                  }
+                                  if layoutMode == 2 {
+                                      barsSection
+                                  }
+                              }
+                          }
                       }
-                      content
                   }
               }
-              @ViewBuilder private var content: some View {
+
+              private var statusText: String {
+                  guard let s = latest else { return "No sample" }
+                  let f = DateFormatter()
+                  f.dateFormat = "HH:mm:ss"
+                  let prefix = isLive ? "Live" : "Saved"
+                  return "\(prefix) · \(f.string(from: s.timestamp))"
+              }
+
+              private var cardHeader: some View {
+                  HStack(alignment: .center, spacing: 8) {
+                      Image(systemName: iconName)
+                          .font(.system(size: 16, weight: .semibold))
+                          .foregroundStyle(accentColor)
+                      VStack(alignment: .leading, spacing: 2) {
+                          Text(page.name)
+                              .font(.system(size: 18, weight: .bold))
+                              .foregroundStyle(.white)
+                          Text(statusText)
+                              .font(.system(size: 11, weight: .medium))
+                              .foregroundStyle(isLive ? Color.green.opacity(0.9) : Color.white.opacity(0.55))
+                      }
+                      Spacer()
+                      Button {
+                          if detailPart == 0 {
+                              detailPart = 1
+                          } else {
+                              detailPart = 0
+                          }
+                      } label: {
+                          Text(detailPart == 0 ? "Details" : "Done")
+                              .font(.system(size: 12, weight: .semibold))
+                              .foregroundStyle(Color(red: 0.56, green: 0.81, blue: 1.0))
+                              .padding(.horizontal, 12)
+                              .padding(.vertical, 6)
+                              .background(Color(red: 0.12, green: 0.23, blue: 0.34), in: Capsule())
+                      }
+                  }
+              }
+
+              @ViewBuilder
+              private var summaryContent: some View {
+                  if page.metric == "screenTime" {
+                      screenTimeSummary
+                  } else if page.metric == "apps" {
+                      appsSummary
+                  } else {
+                      let rows = primaryRows()
+                      VStack(alignment: .leading, spacing: 2) {
+                          ForEach(rows) { row in
+                              rowView(row)
+                          }
+                      }
+                  }
+              }
+
+              @ViewBuilder
+              private var chartSection: some View {
+                  if let chartSpec = chartSpec() {
+                      Divider().overlay(Color.white.opacity(0.12))
+                      MetricChart(
+                          title: chartSpec.title,
+                          points: chartSpec.points,
+                          unit: chartSpec.unit,
+                          yRange: chartSpec.yRange,
+                          yLabel: chartSpec.yLabel,
+                          color: chartSpec.color
+                      )
+                  }
+              }
+
+              @ViewBuilder
+              private var barsSection: some View {
+                  Divider().overlay(Color.white.opacity(0.12))
+                  let bars = barData()
+                  if bars.isEmpty {
+                      Text("No bar data available yet.")
+                          .font(.caption)
+                          .foregroundStyle(.secondary)
+                  } else {
+                      VStack(alignment: .leading, spacing: 8) {
+                          ForEach(bars) { row in
+                              rowView(row)
+                          }
+                      }
+                  }
+              }
+
+              private func rowView(_ row: InfoRow) -> some View {
+                  HStack(spacing: 8) {
+                      Text(row.key)
+                          .font(.system(size: 14, weight: .regular))
+                          .foregroundStyle(Color.white.opacity(0.68))
+                      Spacer(minLength: 6)
+                      if let meter = row.meter, meter.isFinite, meter >= 0, meter <= 100 {
+                          meterBar(meter, tint: row.tint)
+                      }
+                      Text(row.value)
+                          .font(.system(size: 14, weight: .semibold))
+                          .foregroundStyle(row.tint)
+                          .lineLimit(1)
+                          .minimumScaleFactor(0.75)
+                  }
+                  .padding(.vertical, 4)
+              }
+
+              private func meterBar(_ pct: Double, tint: Color) -> some View {
+                  ZStack(alignment: .leading) {
+                      Capsule().fill(Color.white.opacity(0.14)).frame(width: 54, height: 5)
+                      Capsule().fill(tint).frame(width: max(3, 54 * min(100, pct) / 100), height: 5)
+                  }
+              }
+
+              private func detailView(_ panel: DetailPanel, total: Int) -> some View {
+                  VStack(alignment: .leading, spacing: 8) {
+                      HStack {
+                          Text(panel.title)
+                              .font(.headline)
+                              .foregroundStyle(accentColor)
+                          Spacer()
+                          Button {
+                              detailPart = detailPart <= 1 ? total : detailPart - 1
+                          } label: {
+                              Image(systemName: "chevron.left")
+                                  .padding(6)
+                                  .background(Color.white.opacity(0.10), in: Circle())
+                          }
+                          Text("\(detailPart)/\(total)")
+                              .font(.caption)
+                              .foregroundStyle(.secondary)
+                          Button {
+                              detailPart = detailPart >= total ? 1 : detailPart + 1
+                          } label: {
+                              Image(systemName: "chevron.right")
+                                  .padding(6)
+                                  .background(Color.white.opacity(0.10), in: Circle())
+                          }
+                      }
+                      ForEach(panel.rows) { row in
+                          rowView(row)
+                      }
+                      if page.metric == "screenTime" && panel.title.contains("Saved report") {
+                          Button("Log today's Screen Time") { onOpenScreenTime() }
+                              .font(.caption.weight(.semibold))
+                              .padding(.vertical, 6)
+                              .padding(.horizontal, 10)
+                              .background(Color(red: 0.12, green: 0.23, blue: 0.34), in: Capsule())
+                      }
+                      if page.metric == "apps" && panel.title.contains("Imported") {
+                          Button("Import .ips diagnostic report") { showImporter = true }
+                              .font(.caption.weight(.semibold))
+                              .padding(.vertical, 6)
+                              .padding(.horizontal, 10)
+                              .background(Color(red: 0.12, green: 0.23, blue: 0.34), in: Capsule())
+                          if !importNotice.isEmpty {
+                              Text(importNotice).font(.caption2).foregroundStyle(.secondary)
+                          }
+                      }
+                  }
+              }
+
+              private var accentColor: Color {
+                  switch page.metric {
+                  case "cpu": return .cyan
+                  case "ram": return .purple
+                  case "battery": return .green
+                  case "storage": return .orange
+                  case "thermal": return .yellow
+                  case "network", "cellular": return Color(red: 0.2, green: 0.82, blue: 0.9)
+                  case "device": return Color(red: 0.45, green: 0.55, blue: 1.0)
+                  default: return Color(red: 0.35, green: 0.68, blue: 1.0)
+                  }
+              }
+
+              private var iconName: String {
+                  switch page.metric {
+                  case "cpu": return "cpu"
+                  case "ram": return "memorychip"
+                  case "battery": return "bolt.fill"
+                  case "storage": return "internaldrive"
+                  case "thermal": return "thermometer.medium"
+                  case "network", "cellular": return "network"
+                  case "device": return "iphone"
+                  case "screenTime": return "hourglass"
+                  case "apps": return "square.grid.2x2"
+                  default: return "waveform.path.ecg"
+                  }
+              }
+
+              private func primaryRows() -> [InfoRow] {
+                  let s = latest
+                  switch page.metric {
+                  case "overview":
+                      return [
+                          InfoRow("CPU", pct(s?.cpu), meter: s?.cpu, tint: .cyan),
+                          InfoRow("RAM", bytes(s?.ramUsed), meter: pctVal(s?.ramUsed, s?.ramTotal), tint: .purple),
+                          InfoRow("Battery", pct(s?.batteryLevel), meter: s?.batteryLevel, tint: .green),
+                          InfoRow("Network", s?.networkType ?? "—", tint: accentColor),
+                          InfoRow("↓ Down", speed(s?.rxRate), tint: .cyan),
+                          InfoRow("↑ Up", speed(s?.txRate), tint: .cyan),
+                          InfoRow("Storage free", bytes(s?.storageFree), tint: .orange),
+                          InfoRow("Thermal", s?.thermalState ?? "—", tint: .yellow),
+                          InfoRow("Uptime", uptime(s?.uptime), tint: .white)
+                      ]
+                  case "network":
+                      return [
+                          InfoRow("Interfaces", s?.networkType ?? "—", tint: accentColor),
+                          InfoRow("↓ Download", speed(s?.rxRate), tint: .cyan),
+                          InfoRow("↑ Upload", speed(s?.txRate), tint: .cyan),
+                          InfoRow("Received", bytes(s?.downTotal), tint: .white),
+                          InfoRow("Sent", bytes(s?.upTotal), tint: .white),
+                          InfoRow("Wi-Fi", bytes((s?.wrx ?? 0) + (s?.wtx ?? 0)), tint: .white),
+                          InfoRow("Cellular", bytes((s?.crx ?? 0) + (s?.ctx ?? 0)), tint: .white),
+                          InfoRow("Link", s?.ipType ?? "—", tint: .white),
+                          InfoRow("Wi-Fi IP", s?.wifi4 ?? s?.wifi6 ?? "—", tint: .white),
+                          InfoRow("Cellular IP", s?.cell4 ?? s?.cell6 ?? "—", tint: .white)
+                      ]
+                  case "cpu":
+                      return [
+                          InfoRow("Total", pct(s?.cpu), meter: s?.cpu, tint: .cyan),
+                          InfoRow("User", pct(s?.userCPU), meter: s?.userCPU, tint: .cyan),
+                          InfoRow("System", pct(s?.systemCPU), meter: s?.systemCPU, tint: .cyan),
+                          InfoRow("Idle", pct(s?.idleCPU), meter: s?.idleCPU, tint: .white),
+                          InfoRow("Cores", "\((s?.perCore ?? []).count)", tint: .white),
+                          InfoRow("Sample / interval", ms(s?.sampleIntervalMs), tint: .white)
+                      ]
+                  case "ram":
+                      return [
+                          InfoRow("Used (active+wired+comp)", bytes(s?.ramUsed), meter: pctVal(s?.ramUsed, s?.ramTotal), tint: .purple),
+                          InfoRow("Free", bytes(s?.ramFree), meter: pctVal(s?.ramFree, s?.ramTotal), tint: .white),
+                          InfoRow("Physical RAM", bytes(s?.ramTotal), tint: .white),
+                          InfoRow("Active", bytes(s?.ramActive), tint: .purple),
+                          InfoRow("Inactive", bytes(s?.ramInactive), tint: .purple),
+                          InfoRow("Wired", bytes(s?.ramWired), tint: .purple),
+                          InfoRow("Compressed", bytes(s?.ramCompressed), tint: .purple),
+                          InfoRow("File-backed", bytes(s?.ramFileBacked), tint: .white),
+                          InfoRow("Purgeable", bytes(s?.ramPurgeable), tint: .white)
+                      ]
+                  case "battery":
+                      return [
+                          InfoRow("Level", pct(s?.batteryLevel), meter: s?.batteryLevel, tint: .green),
+                          InfoRow("State", s?.batteryState ?? "—", tint: .white),
+                          InfoRow("Low Power Mode", s?.lowPowerMode == true ? "On" : "Off", tint: .yellow),
+                          InfoRow("Thermal state", s?.thermalState ?? "—", tint: .yellow),
+                          InfoRow("Brightness", pct(s?.brightness), meter: s?.brightness, tint: .white),
+                          InfoRow("Last reading", time(s?.timestamp), tint: .white)
+                      ]
+                  case "storage":
+                      let used = storageUsed(s)
+                      return [
+                          InfoRow("Used", bytes(used), meter: pctVal(used, s?.storageTotal), tint: .orange),
+                          InfoRow("Available", bytes(s?.storageAvailable ?? s?.storageFree), tint: .white),
+                          InfoRow("Total volume", bytes(s?.storageTotal), tint: .white),
+                          InfoRow("All free", bytes(s?.storageFree), meter: pctVal(s?.storageFree, s?.storageTotal), tint: .orange)
+                      ]
+                  case "device":
+                      return [
+                          InfoRow("Hardware", s?.deviceModel ?? "—", tint: accentColor),
+                          InfoRow("System", s?.systemVersion ?? "—", tint: .white),
+                          InfoRow("Screen", s?.screenResolution ?? "—", tint: .white),
+                          InfoRow("Uptime", uptime(s?.uptime), tint: .white),
+                          InfoRow("App Group", AppGroup.isShared ? "Shared" : "Local only", tint: AppGroup.isShared ? .green : .yellow)
+                      ]
+                  case "thermal":
+                      return [
+                          InfoRow("Thermal state", s?.thermalState ?? "—", tint: .yellow),
+                          InfoRow("Low Power", s?.lowPowerMode == true ? "On" : "Off", tint: .yellow),
+                          InfoRow("Taken", time(s?.timestamp), tint: .white),
+                          InfoRow("CPU now", pct(s?.cpu), tint: .cyan),
+                          InfoRow("Battery now", pct(s?.batteryLevel), tint: .green)
+                      ]
+                  case "cellular":
+                      return [
+                          InfoRow("Interfaces", s?.networkType ?? "—", tint: accentColor),
+                          InfoRow("Cellular IP", s?.cell4 ?? s?.cell6 ?? "No address", tint: .white),
+                          InfoRow("IP type", s?.ipType ?? "—", tint: .white),
+                          InfoRow("↓ Now", speed(s?.crx), tint: .cyan),
+                          InfoRow("↑ Now", speed(s?.ctx), tint: .cyan),
+                          InfoRow("Received", bytes(s?.crx), tint: .white),
+                          InfoRow("Sent", bytes(s?.ctx), tint: .white)
+                      ]
+                  default:
+                      return customMetricRows(for: page.metric)
+                  }
+              }
+
+              private func customMetricRows(for key: String) -> [InfoRow] {
+                  let pts = points(for: key)
+                  let vals = pts.map { $0.value }
+                  let avg = vals.isEmpty ? nil : vals.reduce(0, +) / Double(vals.count)
+                  let lo = vals.min()
+                  let hi = vals.max()
+                  return [
+                      InfoRow("Latest", formatMetric(key, vals.last), tint: accentColor),
+                      InfoRow("Average", formatMetric(key, avg), tint: .white),
+                      InfoRow("Low", formatMetric(key, lo), tint: .white),
+                      InfoRow("High", formatMetric(key, hi), tint: .white),
+                      InfoRow("Readings", "\(vals.count)", tint: .white)
+                  ]
+              }
+
+              private func buildPanels() -> [DetailPanel] {
+                  let s = latest
+                  switch page.metric {
+                  case "overview":
+                      return [
+                          DetailPanel(title: "System", rows: [
+                              InfoRow("CPU", pct(s?.cpu), tint: .cyan),
+                              InfoRow("RAM", bytes(s?.ramUsed), tint: .purple),
+                              InfoRow("RAM free", bytes(s?.ramFree), tint: .white),
+                              InfoRow("Disk free", bytes(s?.storageFree), tint: .orange),
+                              InfoRow("Heat", s?.thermalState ?? "—", tint: .yellow),
+                              InfoRow("Uptime", uptime(s?.uptime), tint: .white)
+                          ]),
+                          DetailPanel(title: "Connection", rows: [
+                              InfoRow("Interfaces", s?.networkType ?? "—", tint: accentColor),
+                              InfoRow("↓ Down", speed(s?.rxRate), tint: .cyan),
+                              InfoRow("↑ Up", speed(s?.txRate), tint: .cyan),
+                              InfoRow("Session", bytes((s?.downTotal ?? 0) + (s?.upTotal ?? 0)), tint: .white),
+                              InfoRow("IP type", s?.ipType ?? "—", tint: .white)
+                          ]),
+                          DetailPanel(title: "Power & screen", rows: [
+                              InfoRow("Battery", pct(s?.batteryLevel), tint: .green),
+                              InfoRow("Status", s?.batteryState ?? "—", tint: .white),
+                              InfoRow("Low power", s?.lowPowerMode == true ? "On" : "Off", tint: .yellow),
+                              InfoRow("Brightness", pct(s?.brightness), tint: .white)
+                          ])
+                      ]
+                  case "cpu":
+                      var coreRows: [InfoRow] = []
+                      if let cores = s?.perCore {
+                          for i in cores.indices {
+                              coreRows.append(InfoRow("Core \(i + 1)", pct(cores[i]), meter: cores[i], tint: .cyan))
+                          }
+                      }
+                      return [
+                          DetailPanel(title: "Core activity", rows: coreRows.isEmpty ? [InfoRow("Cores", "No data", tint: .white)] : coreRows),
+                          DetailPanel(title: "CPU usage", rows: primaryRows())
+                      ]
+                  case "ram":
+                      return [
+                          DetailPanel(title: "RAM categories", rows: [
+                              InfoRow("Active", bytes(s?.ramActive), tint: .purple),
+                              InfoRow("Inactive", bytes(s?.ramInactive), tint: .purple),
+                              InfoRow("Wired", bytes(s?.ramWired), tint: .purple),
+                              InfoRow("Compressed", bytes(s?.ramCompressed), tint: .purple),
+                              InfoRow("File-backed", bytes(s?.ramFileBacked), tint: .white),
+                              InfoRow("Purgeable", bytes(s?.ramPurgeable), tint: .white)
+                          ]),
+                          DetailPanel(title: "Memory stats", rows: primaryRows())
+                      ]
+                  case "battery":
+                      return [
+                          DetailPanel(title: "Power & screen", rows: primaryRows()),
+                          DetailPanel(title: "History summary", rows: metricStatsRows(for: "battery"))
+                      ]
+                  case "network":
+                      return [
+                          DetailPanel(title: "Wi-Fi traffic", rows: [
+                              InfoRow("Received", bytes(s?.wrx), tint: .white),
+                              InfoRow("Sent", bytes(s?.wtx), tint: .white),
+                              InfoRow("↓ Now", speed(s?.rxRate), tint: .cyan),
+                              InfoRow("↑ Now", speed(s?.txRate), tint: .cyan)
+                          ]),
+                          DetailPanel(title: "Cellular traffic", rows: [
+                              InfoRow("Received", bytes(s?.crx), tint: .white),
+                              InfoRow("Sent", bytes(s?.ctx), tint: .white)
+                          ])
+                      ]
+                  case "storage":
+                      return [DetailPanel(title: "Volume", rows: primaryRows())]
+                  case "device":
+                      return [DetailPanel(title: "Device & region", rows: primaryRows())]
+                  case "thermal":
+                      let vals = history.snapshots.compactMap { $0.thermalState }
+                      let counts = ["Nominal", "Fair", "Serious", "Critical"].map { name in
+                          let c = vals.filter { $0 == name }.count
+                          return InfoRow(name, "\(c) / \(max(vals.count, 1))", meter: vals.isEmpty ? 0 : Double(c) / Double(vals.count) * 100, tint: .yellow)
+                      }
+                      return [
+                          DetailPanel(title: "Thermal context", rows: primaryRows()),
+                          DetailPanel(title: "States", rows: counts)
+                      ]
+                  case "screenTime":
+                      return screenTimePanels()
+                  case "cellular":
+                      return [DetailPanel(title: "Cellular link", rows: primaryRows())]
+                  case "apps":
+                      return appPanels()
+                  default:
+                      return [DetailPanel(title: page.name, rows: customMetricRows(for: page.metric))]
+                  }
+              }
+
+              private func metricStatsRows(for key: String) -> [InfoRow] {
+                  let pts = points(for: key)
+                  let vals = pts.map { $0.value }
+                  guard !vals.isEmpty else { return [InfoRow("Readings", "No samples", tint: .white)] }
+                  let avg = vals.reduce(0, +) / Double(vals.count)
+                  return [
+                      InfoRow("Readings", "\(vals.count)", tint: .white),
+                      InfoRow("Average", formatMetric(key, avg), tint: accentColor),
+                      InfoRow("Low", formatMetric(key, vals.min()), tint: .white),
+                      InfoRow("High", formatMetric(key, vals.max()), tint: .white),
+                      InfoRow("Latest", formatMetric(key, vals.last), tint: accentColor)
+                  ]
+              }
+
+              // MARK: Screen Time
+
+              @ViewBuilder
+              private var screenTimeSummary: some View {
+                  let days = MetricsStore.shared.loadScreenDays()
+                  if let r = days.last {
+                      VStack(alignment: .leading, spacing: 2) {
+                          rowView(InfoRow("Date", r.date, tint: .white))
+                          rowView(InfoRow("Screen time", "\(r.mins / 60)h \(r.mins % 60)m", tint: accentColor))
+                          rowView(InfoRow("Pickups", "\(r.pickups ?? 0)", tint: .white))
+                          rowView(InfoRow("Alerts", "\(r.notifications ?? 0)", tint: .white))
+                      }
+                      Button("Add / update today's log") { onOpenScreenTime() }
+                          .font(.caption.weight(.semibold))
+                          .padding(.vertical, 6)
+                          .padding(.horizontal, 10)
+                          .background(Color(red: 0.12, green: 0.23, blue: 0.34), in: Capsule())
+                  } else {
+                      VStack(alignment: .leading, spacing: 8) {
+                          Text("No Screen Time log saved yet. iOS does not expose Screen Time directly, so entries are stored locally.")
+                              .font(.caption)
+                              .foregroundStyle(.secondary)
+                          Button("Add today's Screen Time log") { onOpenScreenTime() }
+                              .font(.caption.weight(.semibold))
+                              .padding(.vertical, 6)
+                              .padding(.horizontal, 10)
+                              .background(Color(red: 0.12, green: 0.23, blue: 0.34), in: Capsule())
+                      }
+                  }
+              }
+
+              private func screenTimePanels() -> [DetailPanel] {
+                  let days = MetricsStore.shared.loadScreenDays()
+                  guard let r = days.last else {
+                      return [DetailPanel(title: "Saved report", rows: [InfoRow("Reports", "No entries", tint: .white)])]
+                  }
+                  let appRows = r.apps.map { a in
+                      InfoRow(a.name, "\(a.mins)m", meter: r.mins > 0 ? Double(a.mins) / Double(r.mins) * 100 : 0, tint: accentColor)
+                  }
+                  return [
+                      DetailPanel(title: "Saved report", rows: [
+                          InfoRow("Date", r.date, tint: .white),
+                          InfoRow("Screen time", "\(r.mins / 60)h \(r.mins % 60)m", tint: accentColor),
+                          InfoRow("Pickups", "\(r.pickups ?? 0)", tint: .white),
+                          InfoRow("Alerts", "\(r.notifications ?? 0)", tint: .white)
+                      ]),
+                      DetailPanel(title: "Apps & sites", rows: appRows.isEmpty ? [InfoRow("Apps", "None listed", tint: .white)] : appRows)
+                  ]
+              }
+
+              // MARK: Apps
+
+              @ViewBuilder
+              private var appsSummary: some View {
+                  let reports = MetricsStore.shared.loadAppReports()
+                  if let first = reports.first, !first.items.isEmpty {
+                      VStack(alignment: .leading, spacing: 2) {
+                          ForEach(first.items.prefix(6)) { item in
+                              rowView(InfoRow(item.name, bytes(item.ram ?? item.cpu), tint: accentColor))
+                          }
+                      }
+                  } else {
+                      Text("Import a local JetsamEvent or cpu_resource .ips report to see top apps.")
+                          .font(.caption)
+                          .foregroundStyle(.secondary)
+                  }
+                  Button("Import .ips report") { showImporter = true }
+                      .font(.caption.weight(.semibold))
+                      .padding(.vertical, 6)
+                      .padding(.horizontal, 10)
+                      .background(Color(red: 0.12, green: 0.23, blue: 0.34), in: Capsule())
+                  if !importNotice.isEmpty {
+                      Text(importNotice).font(.caption2).foregroundStyle(.secondary)
+                  }
+              }
+
+              private func appPanels() -> [DetailPanel] {
+                  let reports = MetricsStore.shared.loadAppReports()
+                  guard let first = reports.first else {
+                      return [DetailPanel(title: "Imported", rows: [InfoRow("Reports", "None imported", tint: .white)])]
+                  }
+                  let rows = first.items.prefix(12).map { item in
+                      InfoRow(item.name, bytes(item.ram ?? item.cpu), tint: accentColor)
+                  }
+                  return [
+                      DetailPanel(title: "Imported", rows: rows.isEmpty ? [InfoRow("Report", "No processes", tint: .white)] : rows)
+                  ]
+              }
+
+              // MARK: Chart & Data Helpers
+
+              private func points(for key: String) -> [MetricPoint] {
+                  history.snapshots.compactMap { s -> MetricPoint? in
+                      let v: Double?
+                      switch key {
+                      case "cpu": v = s.cpu
+                      case "user": v = s.userCPU
+                      case "kernel": v = s.systemCPU
+                      case "idle": v = s.idleCPU
+                      case "ram", "used": v = s.ramUsed
+                      case "free": v = s.ramFree
+                      case "wired": v = s.ramWired
+                      case "compressed": v = s.ramCompressed
+                      case "battery": v = s.batteryLevel
+                      case "storage": v = s.storageFree
+                      case "available": v = s.storageAvailable ?? s.storageFree
+                      case "rx": v = s.rxRate
+                      case "tx": v = s.txRate
+                      case "wrx": v = s.wrx
+                      case "wtx": v = s.wtx
+                      case "crx": v = s.crx
+                      case "ctx": v = s.ctx
+                      case "thermal": v = thermalValue(s.thermalState)
+                      default:
+                          if key.hasPrefix("core"), let idx = Int(key.dropFirst(4)), let cores = s.perCore, idx < cores.count {
+                              v = cores[idx]
+                          } else {
+                              v = s.cpu
+                          }
+                      }
+                      guard let val = v else { return nil }
+                      return MetricPoint(date: s.timestamp, value: val)
+                  }
+              }
+
+              private func chartSpec() -> (title: String, points: [MetricPoint], unit: String, yRange: ClosedRange<Double>?, yLabel: ((Double) -> String)?, color: Color)? {
+                  let key = chartKeyForPage()
+                  let pts = points(for: key)
+                  guard !pts.isEmpty || latest != nil else { return nil }
                   switch page.metric {
                   case "cpu":
-                      group("CPU", [
-                          ("Total", pct(latest?.cpu)),
-                          ("User", pct(latest?.userCPU)),
-                          ("System", pct(latest?.systemCPU)),
-                          ("Idle", pct(latest?.idleCPU))
-                      ])
-                      MetricChart(
-                          title: "CPU usage",
-                          points: history.snapshots.compactMap { s in
-                              s.cpu.map { v in MetricPoint(date: s.timestamp, value: v) }
-                          },
-                          unit: "%",
-                          yRange: 0...100,
-                          color: .cyan
-                      )
+                      return ("CPU usage · history", pts, "%", 0...100, nil, .cyan)
                   case "ram":
-                      group("Memory", [
-                          ("Used", bytes(latest?.ramUsed)),
-                          ("Free", bytes(latest?.ramFree)),
-                          ("Total", bytes(latest?.ramTotal))
-                      ])
-                      MetricChart(
-                          title: "Used RAM",
-                          points: history.snapshots.compactMap { s in
-                              s.ramUsed.map { v in MetricPoint(date: s.timestamp, value: v) }
-                          },
-                          unit: "bytes",
-                          yLabel: { bytes($0) },
-                          color: .purple
-                      )
+                      return ("Used RAM · history", pts, "bytes", nil, { bytes($0) }, .purple)
                   case "battery":
-                      group("Battery", [
-                          ("Level", pct(latest?.batteryLevel)),
-                          ("State", latest?.batteryState ?? "—"),
-                          ("Low Power", latest?.lowPowerMode == true ? "On" : "Off")
-                      ])
-                      MetricChart(
-                          title: "Battery level",
-                          points: history.snapshots.compactMap { s in
-                              s.batteryLevel.map { v in MetricPoint(date: s.timestamp, value: v) }
-                          },
-                          unit: "%",
-                          yRange: 0...100,
-                          color: .green
-                      )
-                  case "thermal":
-                      group("Thermal", [
-                          ("State", latest?.thermalState ?? "—")
-                      ])
-                      Text("iOS does not expose raw temperature in °C.")
-                          .font(.footnote)
-                          .foregroundStyle(.secondary)
+                      return ("Battery level · history", pts, "%", 0...100, nil, .green)
                   case "storage":
-                      group("Storage", [
-                          ("Total", bytes(latest?.storageTotal)),
-                          ("Free", bytes(latest?.storageFree))
-                      ])
-                  case "device":
-                      group("Device", [
-                          ("Model", latest?.deviceModel ?? "—"),
-                          ("System", latest?.systemVersion ?? "—"),
-                          ("Resolution", latest?.screenResolution ?? "—")
-                      ])
-                  default:
-                      group("Overview", [
-                          ("CPU", pct(latest?.cpu)),
-                          ("RAM", bytes(latest?.ramUsed)),
-                          ("Battery", pct(latest?.batteryLevel)),
-                          ("Storage free", bytes(latest?.storageFree)),
-                          ("Thermal", latest?.thermalState ?? "—")
-                      ])
-                  }
-              }
-              @ViewBuilder private func group(_ t: String, _ rows: [(String, String)]) -> some View {
-                  VStack(alignment: .leading, spacing: 6) {
-                      Text(t).font(.headline)
-                      ForEach(rows.indices, id: \.self) { idx in
-                          let (k, v) = rows[idx]
-                          HStack {
-                              Text(k).foregroundStyle(.secondary)
-                              Spacer()
-                              Text(v).fontWeight(.medium)
+                      return ("Free storage · history", pts, "bytes", nil, { bytes($0) }, .orange)
+                  case "thermal":
+                      return ("Thermal state · history", pts, "level", 0...3, { v in
+                          let i = Int(v.rounded())
+                          switch i {
+                          case 0: return "Nominal"
+                          case 1: return "Fair"
+                          case 2: return "Serious"
+                          default: return "Critical"
                           }
-                          Divider()
-                      }
+                      }, .yellow)
+                  case "network", "cellular":
+                      return ("↓ Download rate · history", pts, "B/s", nil, { speed($0) }, .cyan)
+                  case "screenTime", "apps", "device", "overview":
+                      return ("CPU usage · history", points(for: "cpu"), "%", 0...100, nil, .cyan)
+                  default:
+                      return ("\(page.name) · history", pts, "", nil, nil, accentColor)
                   }
-                  .padding(12)
-                  .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
               }
+
+              private func chartKeyForPage() -> String {
+                  switch page.metric {
+                  case "cpu": return "cpu"
+                  case "ram": return "ram"
+                  case "battery": return "battery"
+                  case "storage": return "storage"
+                  case "thermal": return "thermal"
+                  case "network", "cellular": return "rx"
+                  default: return page.metric
+                  }
+              }
+
+              private func barData() -> [InfoRow] {
+                  let s = latest
+                  switch page.metric {
+                  case "cpu":
+                      if let cores = s?.perCore, !cores.isEmpty {
+                          return cores.enumerated().map { i, v in
+                              InfoRow("Core \(i + 1)", pct(v), meter: v, tint: .cyan)
+                          }
+                      }
+                  case "ram":
+                      let total = s?.ramTotal ?? 1
+                      return [
+                          InfoRow("Active", bytes(s?.ramActive), meter: pctVal(s?.ramActive, total), tint: .purple),
+                          InfoRow("Wired", bytes(s?.ramWired), meter: pctVal(s?.ramWired, total), tint: .purple),
+                          InfoRow("Compressed", bytes(s?.ramCompressed), meter: pctVal(s?.ramCompressed, total), tint: .purple),
+                          InfoRow("Inactive", bytes(s?.ramInactive), meter: pctVal(s?.ramInactive, total), tint: .white),
+                          InfoRow("Free", bytes(s?.ramFree), meter: pctVal(s?.ramFree, total), tint: .green)
+                      ]
+                  case "storage":
+                      let used = storageUsed(s)
+                      return [
+                          InfoRow("Used", bytes(used), meter: pctVal(used, s?.storageTotal), tint: .orange),
+                          InfoRow("Free", bytes(s?.storageFree), meter: pctVal(s?.storageFree, s?.storageTotal), tint: .green),
+                          InfoRow("Available", bytes(s?.storageAvailable), meter: pctVal(s?.storageAvailable, s?.storageTotal), tint: .cyan)
+                      ]
+                  case "screenTime":
+                      let days = MetricsStore.shared.loadScreenDays()
+                      if let r = days.last {
+                          return r.apps.map { a in
+                              InfoRow(a.name, "\(a.mins)m", meter: r.mins > 0 ? Double(a.mins) / Double(r.mins) * 100 : 0, tint: accentColor)
+                          }
+                      }
+                  case "apps":
+                      let reports = MetricsStore.shared.loadAppReports()
+                      if let first = reports.first, let peak = first.items.compactMap({ $0.ram ?? $0.cpu }).max(), peak > 0 {
+                          return first.items.prefix(10).map { item in
+                              let v = item.ram ?? item.cpu ?? 0
+                              return InfoRow(item.name, bytes(v), meter: v / peak * 100, tint: accentColor)
+                          }
+                      }
+                  default:
+                      break
+                  }
+                  return primaryRows().filter { $0.meter != nil }
+              }
+
+              // MARK: Formatting
+
               private func pct(_ v: Double?) -> String {
                   guard let v else { return "—" }
                   return String(format: "%.1f%%", v)
               }
+
+              private func pctVal(_ v: Double?, _ total: Double?) -> Double? {
+                  guard let v, let total, total > 0 else { return nil }
+                  return min(100, max(0, v / total * 100))
+              }
+
               private func bytes(_ v: Double?) -> String {
                   guard let v else { return "—" }
-                  if v >= 1e9 { return String(format: "%.1f GB", v / 1e9) }
+                  if v >= 1e9 { return String(format: "%.2f GB", v / 1e9) }
                   if v >= 1e6 { return String(format: "%.1f MB", v / 1e6) }
                   if v >= 1e3 { return String(format: "%.1f KB", v / 1e3) }
                   return String(format: "%.0f B", v)
               }
+
+              private func speed(_ v: Double?) -> String {
+                  guard let v else { return "—" }
+                  if v < 125 { return String(format: "%.0f bps", v * 8) }
+                  if v < 125000 { return String(format: "%.1f Kbps", v * 8 / 1000) }
+                  return String(format: "%.2f Mbps", v * 8 / 1_000_000)
+              }
+
+              private func uptime(_ v: Double?) -> String {
+                  guard let v else { return "—" }
+                  let s = Int(v)
+                  let d = s / 86400
+                  let h = (s % 86400) / 3600
+                  let m = (s % 3600) / 60
+                  if d > 0 { return "\(d)d \(h)h \(m)m" }
+                  if h > 0 { return "\(h)h \(m)m" }
+                  return "\(m)m"
+              }
+
+              private func ms(_ v: Double?) -> String {
+                  guard let v else { return "—" }
+                  if v < 1000 { return String(format: "%.0f ms", v) }
+                  return String(format: "%.1f s", v / 1000)
+              }
+
+              private func time(_ t: Date?) -> String {
+                  guard let t else { return "—" }
+                  let f = DateFormatter()
+                  f.dateFormat = "HH:mm:ss"
+                  return f.string(from: t)
+              }
+
+              private func storageUsed(_ s: MetricSnapshot?) -> Double? {
+                  guard let total = s?.storageTotal, let free = s?.storageFree else { return nil }
+                  return max(0, total - free)
+              }
+
+              private func thermalValue(_ s: String?) -> Double? {
+                  switch s {
+                  case "Nominal": return 0
+                  case "Fair": return 1
+                  case "Serious": return 2
+                  case "Critical": return 3
+                  default: return nil
+                  }
+              }
+
+              private func formatMetric(_ key: String, _ v: Double?) -> String {
+                  guard let v else { return "—" }
+                  if key.contains("rx") || key.contains("tx") { return speed(v) }
+                  if key == "ram" || key == "free" || key == "wired" || key == "compressed" || key == "storage" || key == "available" { return bytes(v) }
+                  return pct(v)
+              }
+
+              @ViewBuilder
+              private func glassCard<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+                  content()
+                      .padding(16)
+                      .background(
+                          RoundedRectangle(cornerRadius: 28, style: .continuous)
+                              .fill(
+                                  LinearGradient(
+                                      stops: [
+                                          .init(color: Color(red: 0.56, green: 0.56, blue: 0.58).opacity(0.36), location: 0.0),
+                                          .init(color: Color(red: 0.23, green: 0.23, blue: 0.24).opacity(0.53), location: 0.065),
+                                          .init(color: Color(red: 0.11, green: 0.11, blue: 0.12).opacity(0.59), location: 0.43),
+                                          .init(color: Color(red: 0.06, green: 0.06, blue: 0.07).opacity(0.62), location: 0.87),
+                                          .init(color: Color(red: 0.28, green: 0.28, blue: 0.29).opacity(0.48), location: 1.0)
+                                      ],
+                                      startPoint: UnitPoint(x: 0.06, y: 0),
+                                      endPoint: UnitPoint(x: 0.54, y: 1)
+                                  )
+                              )
+                              .overlay(
+                                  RoundedRectangle(cornerRadius: 28, style: .continuous)
+                                      .stroke(Color.white.opacity(0.32), lineWidth: 0.7)
+                              )
+                      )
+              }
+          }
+
+          struct ScreenTimeEntryView: View {
+              @Environment(\.dismiss) private var dismiss
+              @State private var mins = ""
+              @State private var pickups = ""
+              @State private var alerts = ""
+              @State private var appsText = ""
+
+              var body: some View {
+                  NavigationStack {
+                      Form {
+                          Section("Today's Screen Time") {
+                              TextField("Minutes", text: $mins).keyboardType(.numberPad)
+                              TextField("Pickups", text: $pickups).keyboardType(.numberPad)
+                              TextField("Notifications", text: $alerts).keyboardType(.numberPad)
+                              TextField("Apps (Name:mins, Name:mins)", text: $appsText)
+                          }
+                          Section {
+                              Button("Save") {
+                                  let f = DateFormatter()
+                                  f.dateFormat = "yyyy-MM-dd"
+                                  let dateStr = f.string(from: Date())
+                                  let apps = appsText.split(separator: ",").compactMap { part -> ScreenTimeApp? in
+                                      let bits = part.split(separator: ":")
+                                      guard bits.count == 2, let m = Int(bits[1].trimmingCharacters(in: .whitespaces)) else { return nil }
+                                      return ScreenTimeApp(name: String(bits[0]).trimmingCharacters(in: .whitespaces), mins: m)
+                                  }
+                                  let day = ScreenTimeDay(
+                                      date: dateStr,
+                                      mins: Int(mins) ?? 0,
+                                      pickups: Int(pickups),
+                                      notifications: Int(alerts),
+                                      apps: apps
+                                  )
+                                  MetricsStore.shared.saveScreenDay(day)
+                                  dismiss()
+                              }
+                          }
+                      }
+                      .navigationTitle("Screen Time")
+                  }
+              }
           }
           EOF
 
-          cat > Widget/ClearPulseWidget.swift <<'EOF'
-          import WidgetKit
+          cat > UI/PageEditorView.swift <<'EOF'
           import SwiftUI
+
+          struct PageEditorView: View {
+              @Binding var config: PageConfig
+              @Binding var selected: Int
+              @Environment(\.dismiss) private var dismiss
+
+              var body: some View {
+                  NavigationStack {
+                      List {
+                          Section("Visible pages") {
+                              ForEach(config.pages.indices, id: \.self) { i in
+                                  HStack {
+                                      Text(config.pages[i].name)
+                                      Spacer()
+                                      if config.pages[i].hidden {
+                                          Button("Show") {
+                                              config.pages[i].hidden = false
+                                              MetricsStore.shared.saveConfig(config)
+                                          }
+                                      } else {
+                                          Button("Hide") {
+                                              let visibleCount = config.pages.filter { !$0.hidden }.count
+                                              if visibleCount > 1 {
+                                                  config.pages[i].hidden = true
+                                                  MetricsStore.shared.saveConfig(config)
+                                              }
+                                          }
+                                      }
+                                  }
+                              }
+                          }
+                          Section("Add custom graph page") {
+                              ForEach(Array(pageTypeTitles.keys.sorted()), id: \.self) { key in
+                                  Button("+ \(pageTypeTitles[key] ?? key) graph") {
+                                      let name = "\(pageTypeTitles[key] ?? key) graph"
+                                      if !config.pages.contains(where: { $0.name == name }) {
+                                          config.pages.append(PageDefinition(name: name, metric: key))
+                                          MetricsStore.shared.saveConfig(config)
+                                      }
+                                  }
+                              }
+                          }
+                      }
+                      .navigationTitle("Pages")
+                      .toolbar {
+                          ToolbarItem(placement: .topBarTrailing) {
+                              Button("Done") {
+                                  let vis = config.pages.filter { !$0.hidden }
+                                  if selected >= vis.count { selected = max(0, vis.count - 1) }
+                                  MetricsStore.shared.saveConfig(config)
+                                  dismiss()
+                              }
+                          }
+                      }
+                  }
+              }
+          }
+          EOF
+
+          cat > Widget/ClearPulseWidget.intent.swift <<'EOF'
           import AppIntents
-
-          struct WidgetEntry: TimelineEntry {
-              let date: Date
-              let snapshot: MetricSnapshot?
-              let config: PageConfig
-          }
-
-          struct Provider: TimelineProvider {
-              func placeholder(in context: Context) -> WidgetEntry {
-                  WidgetEntry(date: Date(), snapshot: nil, config: PageConfig())
-              }
-              func getSnapshot(in context: Context, completion: @escaping (WidgetEntry) -> Void) {
-                  let s = MetricsStore.shared
-                  completion(WidgetEntry(date: Date(), snapshot: s.loadHistory().latest, config: s.loadConfig()))
-              }
-              func getTimeline(in context: Context, completion: @escaping (Timeline<WidgetEntry>) -> Void) {
-                  let s = MetricsStore.shared
-                  let entry = WidgetEntry(date: Date(), snapshot: s.loadHistory().latest, config: s.loadConfig())
-                  let next = Calendar.current.date(byAdding: .minute, value: 5, to: Date())!
-                  completion(Timeline(entries: [entry], policy: .after(next)))
-              }
-          }
+          import WidgetKit
 
           struct NextPageIntent: AppIntent {
               static var title: LocalizedStringResource = "Next Page"
@@ -721,70 +1999,504 @@ jobs:
               }
           }
 
-          struct ClearPulseWidgetView: View {
+          struct PreviousPageIntent: AppIntent {
+              static var title: LocalizedStringResource = "Previous Page"
+              func perform() async throws -> some IntentResult {
+                  var c = MetricsStore.shared.loadConfig()
+                  let v = c.pages.indices.filter { !c.pages[$0].hidden }
+                  guard !v.isEmpty else { return .result() }
+                  if let p = v.firstIndex(of: c.selectedPageIndex) {
+                      c.selectedPageIndex = v[(p - 1 + v.count) % v.count]
+                  } else {
+                      c.selectedPageIndex = v[0]
+                  }
+                  MetricsStore.shared.saveConfig(c)
+                  WidgetCenter.shared.reloadAllTimelines()
+                  return .result()
+              }
+          }
+
+          struct RefreshWidgetIntent: AppIntent {
+              static var title: LocalizedStringResource = "Refresh Metrics"
+              func perform() async throws -> some IntentResult {
+                  let s = MetricsCollector().collect()
+                  MetricsStore.shared.save(s)
+                  WidgetCenter.shared.reloadAllTimelines()
+                  return .result()
+              }
+          }
+
+          struct WidgetDetailNextIntent: AppIntent {
+              static var title: LocalizedStringResource = "Next Widget Detail"
+              func perform() async throws -> some IntentResult {
+                  let c = MetricsStore.shared.loadConfig()
+                  let key = "widget-detail-\(c.selectedPageIndex)"
+                  let cur = AppGroup.defaults.integer(forKey: key)
+                  AppGroup.defaults.set(cur + 1, forKey: key)
+                  WidgetCenter.shared.reloadAllTimelines()
+                  return .result()
+              }
+          }
+
+          struct WidgetDetailResetIntent: AppIntent {
+              static var title: LocalizedStringResource = "Done Widget Detail"
+              func perform() async throws -> some IntentResult {
+                  let c = MetricsStore.shared.loadConfig()
+                  let key = "widget-detail-\(c.selectedPageIndex)"
+                  AppGroup.defaults.set(0, forKey: key)
+                  WidgetCenter.shared.reloadAllTimelines()
+                  return .result()
+              }
+          }
+          EOF
+
+          cat > Widget/ClearPulseWidget.swift <<'EOF'
+          import WidgetKit
+          import SwiftUI
+          import AppIntents
+
+          struct WidgetEntry: TimelineEntry {
+              let date: Date
+              let snapshot: MetricSnapshot?
+              let history: [MetricSnapshot]
+              let config: PageConfig
+              let detailPart: Int
+          }
+
+          struct Provider: TimelineProvider {
+              func placeholder(in context: Context) -> WidgetEntry {
+                  WidgetEntry(date: Date(), snapshot: nil, history: [], config: PageConfig(), detailPart: 0)
+              }
+
+              func getSnapshot(in context: Context, completion: @escaping (WidgetEntry) -> Void) {
+                  let live = MetricsCollector().collect()
+                  let cfg = MetricsStore.shared.loadConfig()
+                  let detail = AppGroup.defaults.integer(forKey: "widget-detail-\(cfg.selectedPageIndex)")
+                  completion(WidgetEntry(date: Date(), snapshot: live, history: [live], config: cfg, detailPart: detail))
+              }
+
+              func getTimeline(in context: Context, completion: @escaping (Timeline<WidgetEntry>) -> Void) {
+                  let live = MetricsCollector().collect()
+                  MetricsStore.shared.save(live)
+                  let h = MetricsStore.shared.loadHistory()
+                  let cfg = MetricsStore.shared.loadConfig()
+                  let detail = AppGroup.defaults.integer(forKey: "widget-detail-\(cfg.selectedPageIndex)")
+                  let entry = WidgetEntry(date: Date(), snapshot: live, history: h.snapshots, config: cfg, detailPart: detail)
+                  let next = Date().addingTimeInterval(60)
+                  completion(Timeline(entries: [entry], policy: .after(next)))
+              }
+          }
+
+          struct WidgetRow: Identifiable {
+              let id = UUID()
+              let key: String
+              let value: String
+              let tint: Color
+          }
+
+          struct SparklineView: View {
+              let values: [Double]
+              let color: Color
+              let yRange: ClosedRange<Double>?
+              var body: some View {
+                  GeometryReader { geo in
+                      let pts = values.filter { $0.isFinite }
+                      if pts.count >= 2 {
+                          let lo = yRange?.lowerBound ?? (pts.min() ?? 0)
+                          let hi = yRange?.upperBound ?? (pts.max() ?? 1)
+                          let span = max(hi - lo, 0.0001)
+                          let w = geo.size.width
+                          let h = geo.size.height
+                          Path { path in
+                              for (i, v) in pts.enumerated() {
+                                  let x = w * CGFloat(i) / CGFloat(pts.count - 1)
+                                  let y = h - h * CGFloat(min(1, max(0, (v - lo) / span)))
+                                  if i == 0 { path.move(to: CGPoint(x: x, y: y)) }
+                                  else { path.addLine(to: CGPoint(x: x, y: y)) }
+                              }
+                          }
+                          .stroke(color, style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+                          Path { path in
+                              for (i, v) in pts.enumerated() {
+                                  let x = w * CGFloat(i) / CGFloat(pts.count - 1)
+                                  let y = h - h * CGFloat(min(1, max(0, (v - lo) / span)))
+                                  if i == 0 { path.move(to: CGPoint(x: x, y: y)) }
+                                  else { path.addLine(to: CGPoint(x: x, y: y)) }
+                              }
+                          }
+                          .stroke(color.opacity(0.25), lineWidth: 5)
+                      }
+                  }
+                  .frame(height: 44)
+              }
+          }
+
+          struct ClearPulseWidgetEntryView: View {
               var entry: WidgetEntry
               @Environment(\.widgetFamily) private var family
-              private var pages: [PageDefinition] {
-                  entry.config.pages.filter { !$0.hidden }
+
+              private var visiblePages: [PageDefinition] {
+                  let v = entry.config.pages.filter { !$0.hidden }
+                  return v.isEmpty ? [PageDefinition.defaults[0]] : v
               }
-              private var current: PageDefinition? {
-                  pages[safe: entry.config.selectedPageIndex] ?? pages.first
+
+              private var currentPage: PageDefinition {
+                  visiblePages[min(max(entry.config.selectedPageIndex, 0), visiblePages.count - 1)]
               }
+
+              private var s: MetricSnapshot? { entry.snapshot }
+              private var isSmall: Bool { family == .systemSmall }
+              private var isMedium: Bool { family == .systemMedium }
+
+              private var accent: Color {
+                  switch currentPage.metric {
+                  case "cpu": return .cyan
+                  case "ram": return .purple
+                  case "battery": return .green
+                  case "storage": return .orange
+                  case "thermal": return .yellow
+                  case "network", "cellular": return Color(red: 0.2, green: 0.82, blue: 0.9)
+                  default: return Color(red: 0.35, green: 0.68, blue: 1.0)
+                  }
+              }
+
+              private var icon: String {
+                  switch currentPage.metric {
+                  case "cpu": return "cpu"
+                  case "ram": return "memorychip"
+                  case "battery": return "bolt.fill"
+                  case "storage": return "internaldrive"
+                  case "thermal": return "thermometer.medium"
+                  case "network", "cellular": return "network"
+                  case "device": return "iphone"
+                  case "screenTime": return "hourglass"
+                  case "apps": return "square.grid.2x2"
+                  default: return "waveform.path.ecg"
+                  }
+              }
+
+              private var detailPanels: [[WidgetRow]] {
+                  guard let snap = s else { return [] }
+                  switch currentPage.metric {
+                  case "cpu":
+                      let cores = (snap.perCore ?? []).prefix(8).enumerated().map { i, v in
+                          WidgetRow(key: "Core \(i + 1)", value: pct(v), tint: .cyan)
+                      }
+                      return [Array(cores)]
+                  case "ram":
+                      return [[
+                          WidgetRow(key: "Active", value: bytes(snap.ramActive), tint: .purple),
+                          WidgetRow(key: "Inactive", value: bytes(snap.ramInactive), tint: .white),
+                          WidgetRow(key: "Wired", value: bytes(snap.ramWired), tint: .purple),
+                          WidgetRow(key: "Compressed", value: bytes(snap.ramCompressed), tint: .purple)
+                      ]]
+                  case "network":
+                      return [[
+                          WidgetRow(key: "Wi-Fi RX", value: bytes(snap.wrx), tint: .white),
+                          WidgetRow(key: "Wi-Fi TX", value: bytes(snap.wtx), tint: .white),
+                          WidgetRow(key: "Cell RX", value: bytes(snap.crx), tint: .white),
+                          WidgetRow(key: "Cell TX", value: bytes(snap.ctx), tint: .white)
+                      ]]
+                  case "thermal":
+                      return [[
+                          WidgetRow(key: "State", value: snap.thermalState ?? "—", tint: .yellow),
+                          WidgetRow(key: "Low Power", value: snap.lowPowerMode == true ? "On" : "Off", tint: .yellow)
+                      ]]
+                  case "battery":
+                      return [[
+                          WidgetRow(key: "State", value: snap.batteryState ?? "—", tint: .green),
+                          WidgetRow(key: "Low Power", value: snap.lowPowerMode == true ? "On" : "Off", tint: .yellow),
+                          WidgetRow(key: "Thermal", value: snap.thermalState ?? "—", tint: .yellow)
+                      ]]
+                  default:
+                      return [[
+                          WidgetRow(key: "Model", value: snap.deviceModel ?? "—", tint: accent),
+                          WidgetRow(key: "System", value: snap.systemVersion ?? "—", tint: .white),
+                          WidgetRow(key: "App Group", value: AppGroup.isShared ? "Shared" : "Local", tint: AppGroup.isShared ? .green : .yellow)
+                      ]]
+                  }
+              }
+
+              private var mainRows: [WidgetRow] {
+                  guard let snap = s else {
+                      return [WidgetRow(key: "Waiting", value: "Sampling...", tint: .white)]
+                  }
+                  switch currentPage.metric {
+                  case "overview":
+                      return [
+                          WidgetRow(key: "CPU", value: pct(snap.cpu), tint: .cyan),
+                          WidgetRow(key: "RAM", value: bytes(snap.ramUsed), tint: .purple),
+                          WidgetRow(key: "Battery", value: pct(snap.batteryLevel), tint: .green),
+                          WidgetRow(key: "Thermal", value: snap.thermalState ?? "—", tint: .yellow)
+                      ]
+                  case "cpu":
+                      return [
+                          WidgetRow(key: "Total", value: pct(snap.cpu), tint: .cyan),
+                          WidgetRow(key: "User", value: pct(snap.userCPU), tint: .cyan),
+                          WidgetRow(key: "System", value: pct(snap.systemCPU), tint: .cyan),
+                          WidgetRow(key: "Idle", value: pct(snap.idleCPU), tint: .white)
+                      ]
+                  case "ram":
+                      return [
+                          WidgetRow(key: "Used", value: bytes(snap.ramUsed), tint: .purple),
+                          WidgetRow(key: "Free", value: bytes(snap.ramFree), tint: .white),
+                          WidgetRow(key: "Active", value: bytes(snap.ramActive), tint: .purple),
+                          WidgetRow(key: "Wired", value: bytes(snap.ramWired), tint: .purple)
+                      ]
+                  case "battery":
+                      return [
+                          WidgetRow(key: "Level", value: pct(snap.batteryLevel), tint: .green),
+                          WidgetRow(key: "State", value: snap.batteryState ?? "—", tint: .white),
+                          WidgetRow(key: "Low Power", value: snap.lowPowerMode == true ? "On" : "Off", tint: .yellow),
+                          WidgetRow(key: "Thermal", value: snap.thermalState ?? "—", tint: .yellow)
+                      ]
+                  case "storage":
+                      return [
+                          WidgetRow(key: "Free", value: bytes(snap.storageFree), tint: .orange),
+                          WidgetRow(key: "Total", value: bytes(snap.storageTotal), tint: .white)
+                      ]
+                  case "thermal":
+                      return [
+                          WidgetRow(key: "State", value: snap.thermalState ?? "—", tint: .yellow),
+                          WidgetRow(key: "Low Power", value: snap.lowPowerMode == true ? "On" : "Off", tint: .yellow),
+                          WidgetRow(key: "CPU", value: pct(snap.cpu), tint: .cyan)
+                      ]
+                  case "network", "cellular":
+                      return [
+                          WidgetRow(key: "↓ Down", value: speed(snap.rxRate), tint: .cyan),
+                          WidgetRow(key: "↑ Up", value: speed(snap.txRate), tint: .cyan),
+                          WidgetRow(key: "Link", value: snap.networkType ?? "—", tint: .white),
+                          WidgetRow(key: "Data used", value: bytes((snap.downTotal ?? 0) + (snap.upTotal ?? 0)), tint: .white)
+                      ]
+                  case "device":
+                      return [
+                          WidgetRow(key: "Model", value: snap.deviceModel ?? "—", tint: accent),
+                          WidgetRow(key: "System", value: snap.systemVersion ?? "—", tint: .white),
+                          WidgetRow(key: "Screen", value: snap.screenResolution ?? "—", tint: .white),
+                          WidgetRow(key: "Uptime", value: uptime(snap.uptime), tint: .white)
+                      ]
+                  default:
+                      return [
+                          WidgetRow(key: "CPU", value: pct(snap.cpu), tint: .cyan),
+                          WidgetRow(key: "RAM", value: bytes(snap.ramUsed), tint: .purple),
+                          WidgetRow(key: "Battery", value: pct(snap.batteryLevel), tint: .green)
+                      ]
+                  }
+              }
+
+              private var sparkValues: [Double] {
+                  let snaps = entry.history.suffix(40)
+                  let vals: [Double] = snaps.compactMap { snap in
+                      switch currentPage.metric {
+                      case "cpu", "overview": return snap.cpu
+                      case "ram": return snap.ramUsed
+                      case "battery": return snap.batteryLevel
+                      case "storage": return snap.storageFree
+                      case "network", "cellular": return snap.rxRate
+                      case "thermal":
+                          switch snap.thermalState {
+                          case "Nominal": return 0
+                          case "Fair": return 1
+                          case "Serious": return 2
+                          case "Critical": return 3
+                          default: return nil
+                          }
+                      default: return snap.cpu
+                      }
+                  }
+                  if vals.count >= 2 { return vals }
+                  if let live = s?.cpu { return [live, live] }
+                  return []
+              }
+
               var body: some View {
                   ZStack {
-                      LinearGradient(
-                          colors: [
-                              Color.white.opacity(0.14),
-                              Color.white.opacity(0.06),
-                              Color.black.opacity(0.25)
-                          ],
-                          startPoint: .topLeading,
-                          endPoint: .bottomTrailing
-                      )
-                      VStack(alignment: .leading, spacing: 6) {
-                          HStack {
-                              Text(current?.name ?? "ClearPulse")
-                                  .font(.caption.bold())
-                                  .lineLimit(1)
-                              Spacer()
-                              Button(intent: NextPageIntent()) {
-                                  Image(systemName: "chevron.right")
-                              }
-                              .buttonStyle(.plain)
-                          }
-                          Divider().overlay(Color.white.opacity(0.15))
-                          if let s = entry.snapshot {
-                              row("CPU", pct(s.cpu))
-                              row("RAM", bytes(s.ramUsed))
-                              row("Battery", pct(s.batteryLevel))
-                              row("Thermal", s.thermalState)
+                      glassBackground
+                      VStack(alignment: .leading, spacing: isSmall ? 4 : 6) {
+                          header
+                          Divider().overlay(Color.white.opacity(0.18))
+                          if entry.detailPart > 0, let panel = detailPanels[safe: entry.detailPart - 1] {
+                              detailBody(panel)
                           } else {
-                              Text(AppGroup.isShared ? "Waiting for sample" : "App Group not shared")
-                                  .font(.footnote)
-                                  .foregroundStyle(.secondary)
+                              contentBody
                           }
                       }
-                      .padding(10)
+                      .padding(isSmall ? 10 : 12)
+                      .foregroundStyle(.white)
                   }
+                  .environment(\.colorScheme, .dark)
                   .containerBackground(.clear, for: .widget)
+                  .widgetURL(URL(string: "clearpulse://page/\(currentPage.metric)"))
               }
-              private func row(_ k: String, _ v: String) -> some View {
-                  HStack {
-                      Text(k).font(.caption).foregroundStyle(.secondary)
-                      Spacer()
-                      Text(v).font(.caption.bold())
+
+              private var glassBackground: some View {
+                  RoundedRectangle(cornerRadius: isSmall ? 23 : 28, style: .continuous)
+                      .fill(
+                          LinearGradient(
+                              stops: [
+                                  .init(color: Color(red: 0.56, green: 0.56, blue: 0.58).opacity(0.36), location: 0.0),
+                                  .init(color: Color(red: 0.23, green: 0.23, blue: 0.24).opacity(0.53), location: 0.065),
+                                  .init(color: Color(red: 0.11, green: 0.11, blue: 0.12).opacity(0.59), location: 0.43),
+                                  .init(color: Color(red: 0.06, green: 0.06, blue: 0.07).opacity(0.62), location: 0.87),
+                                  .init(color: Color(red: 0.28, green: 0.28, blue: 0.29).opacity(0.48), location: 1.0)
+                              ],
+                              startPoint: UnitPoint(x: 0.06, y: 0),
+                              endPoint: UnitPoint(x: 0.54, y: 1)
+                          )
+                      )
+                      .overlay(
+                          RoundedRectangle(cornerRadius: isSmall ? 23 : 28, style: .continuous)
+                              .stroke(Color.white.opacity(0.32), lineWidth: 0.7)
+                      )
+              }
+
+              private var header: some View {
+                  HStack(spacing: 6) {
+                      Image(systemName: icon)
+                          .font(.system(size: isSmall ? 13 : 15, weight: .semibold))
+                          .foregroundStyle(accent)
+                      Text(currentPage.metric == "overview" ? "DuoControl" : currentPage.name)
+                          .font(.system(size: isSmall ? 13 : 15, weight: .bold))
+                          .lineLimit(1)
+                          .minimumScaleFactor(0.7)
+                      Spacer(minLength: 2)
+                      Button(intent: PreviousPageIntent()) {
+                          Image(systemName: "chevron.left")
+                              .font(.system(size: 11, weight: .bold))
+                      }
+                      .buttonStyle(.plain)
+                      Button(intent: NextPageIntent()) {
+                          Image(systemName: "chevron.right")
+                              .font(.system(size: 11, weight: .bold))
+                      }
+                      .buttonStyle(.plain)
+                      Button(intent: RefreshWidgetIntent()) {
+                          Image(systemName: "arrow.clockwise")
+                              .font(.system(size: 11, weight: .bold))
+                      }
+                      .buttonStyle(.plain)
+                      Button(intent: entry.detailPart > 0 ? WidgetDetailResetIntent() : WidgetDetailNextIntent()) {
+                          Text(entry.detailPart > 0 ? "Done" : "Details")
+                              .font(.system(size: 10, weight: .semibold))
+                              .padding(.horizontal, 7)
+                              .padding(.vertical, 3)
+                              .background(Color(red: 0.12, green: 0.23, blue: 0.34), in: Capsule())
+                      }
+                      .buttonStyle(.plain)
                   }
               }
+
+              @ViewBuilder
+              private var contentBody: some View {
+                  if isMedium || family == .systemLarge {
+                      HStack(alignment: .top, spacing: 10) {
+                          VStack(alignment: .leading, spacing: 3) {
+                              ForEach(mainRows.prefix(family == .systemLarge ? 6 : 4)) { r in
+                                  rowView(r)
+                              }
+                          }
+                          VStack(alignment: .leading, spacing: 4) {
+                              if sparkValues.count >= 2 {
+                                  SparklineView(values: sparkValues, color: accent, yRange: currentPage.metric == "cpu" ? 0...100 : nil)
+                              }
+                              Text(statusLine)
+                                  .font(.system(size: 9, weight: .medium))
+                                  .foregroundStyle(Color.white.opacity(0.55))
+                          }
+                      }
+                  } else {
+                      VStack(alignment: .leading, spacing: 3) {
+                          ForEach(mainRows.prefix(4)) { r in
+                              rowView(r)
+                          }
+                          if sparkValues.count >= 2 {
+                              SparklineView(values: sparkValues, color: accent, yRange: currentPage.metric == "cpu" ? 0...100 : nil)
+                          }
+                      }
+                  }
+                  if family == .systemLarge {
+                      Spacer(minLength: 0)
+                      Text(statusLine)
+                          .font(.system(size: 10, weight: .medium))
+                          .foregroundStyle(Color.white.opacity(0.55))
+                  }
+              }
+
+              @ViewBuilder
+              private func detailBody(_ panel: [WidgetRow]) -> some View {
+                  VStack(alignment: .leading, spacing: 4) {
+                      ForEach(panel.prefix(isSmall ? 4 : 7)) { r in
+                          rowView(r)
+                      }
+                      Spacer(minLength: 0)
+                      HStack {
+                          Button(intent: WidgetDetailResetIntent()) {
+                              Text("Back")
+                                  .font(.system(size: 10, weight: .semibold))
+                                  .padding(.horizontal, 8)
+                                  .padding(.vertical, 3)
+                                  .background(Color(red: 0.12, green: 0.23, blue: 0.34), in: Capsule())
+                          }
+                          .buttonStyle(.plain)
+                          Spacer()
+                          Text("Panel \(entry.detailPart)")
+                              .font(.system(size: 9))
+                              .foregroundStyle(Color.white.opacity(0.55))
+                      }
+                  }
+              }
+
+              private func rowView(_ r: WidgetRow) -> some View {
+                  HStack(spacing: 4) {
+                      Text(r.key)
+                          .font(.system(size: isSmall ? 10 : 12, weight: .medium))
+                          .foregroundStyle(Color.white.opacity(0.68))
+                          .lineLimit(1)
+                      Spacer(minLength: 2)
+                      Text(r.value)
+                          .font(.system(size: isSmall ? 10 : 12, weight: .bold))
+                          .foregroundStyle(r.tint)
+                          .lineLimit(1)
+                          .minimumScaleFactor(0.7)
+                  }
+              }
+
+              private var statusLine: String {
+                  guard let t = s?.timestamp else { return "Waiting for sample" }
+                  let f = DateFormatter()
+                  f.dateFormat = "HH:mm"
+                  return "Live · \(f.string(from: t))"
+              }
+
               private func pct(_ v: Double?) -> String {
                   guard let v else { return "—" }
-                  return String(format: "%.0f%%", v)
+                  return String(format: "%.1f%%", v)
               }
+
               private func bytes(_ v: Double?) -> String {
                   guard let v else { return "—" }
                   if v >= 1e9 { return String(format: "%.1f GB", v / 1e9) }
                   if v >= 1e6 { return String(format: "%.1f MB", v / 1e6) }
                   if v >= 1e3 { return String(format: "%.1f KB", v / 1e3) }
                   return String(format: "%.0f B", v)
+              }
+
+              private func speed(_ v: Double?) -> String {
+                  guard let v else { return "—" }
+                  if v < 125 { return String(format: "%.0f bps", v * 8) }
+                  if v < 125000 { return String(format: "%.1f Kbps", v * 8 / 1000) }
+                  return String(format: "%.2f Mbps", v * 8 / 1_000_000)
+              }
+
+              private func uptime(_ v: Double?) -> String {
+                  guard let v else { return "—" }
+                  let s = Int(v)
+                  let d = s / 86400
+                  let h = (s % 86400) / 3600
+                  let m = (s % 3600) / 60
+                  if d > 0 { return "\(d)d \(h)h" }
+                  if h > 0 { return "\(h)h \(m)m" }
+                  return "\(m)m"
               }
           }
 
@@ -793,10 +2505,11 @@ jobs:
               let kind = "ClearPulseWidget"
               var body: some WidgetConfiguration {
                   StaticConfiguration(kind: kind, provider: Provider()) { entry in
-                      ClearPulseWidgetView(entry: entry)
+                      ClearPulseWidgetEntryView(entry: entry)
+                          .padding(4)
                   }
-                  .configurationDisplayName("ClearPulse")
-                  .description("System metrics at a glance.")
+                  .configurationDisplayName("DuoControl Clear")
+                  .description("System metrics at a glance with clear glass style.")
                   .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
                   .contentMarginsDisabled()
               }
@@ -810,8 +2523,8 @@ jobs:
           EOF
 
           cat > README.md <<'EOF'
-          # ClearPulse
-          Native SwiftUI + WidgetKit system metrics app.
+          # ClearPulse / DuoControl Clear
+          Native SwiftUI + WidgetKit port with 11 pages, glass cards, custom pages, Screen Time log, diagnostic import, and clear glass live widget.
           EOF
 
       - name: Generate App Icon
