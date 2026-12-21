@@ -53,6 +53,7 @@ jobs:
                 path: App/Info.plist
                 properties:
                   CFBundleDisplayName: ClearPulse
+                  CFBundleIconName: AppIcon
                   UILaunchScreen: {}
                   UIApplicationSceneManifest:
                     UIApplicationSupportsMultipleScenes: false
@@ -69,6 +70,7 @@ jobs:
               settings:
                 base:
                   PRODUCT_BUNDLE_IDENTIFIER: com.humzajawaid.clearpulse
+                  ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
               dependencies:
                 - target: ClearPulseWidget
                   embed: true
@@ -811,6 +813,229 @@ jobs:
           # ClearPulse
           Native SwiftUI + WidgetKit system metrics app.
           EOF
+
+      - name: Generate App Icon
+        run: |
+          set -e
+          mkdir -p App/Assets.xcassets/AppIcon.appiconset
+
+          cat > App/Assets.xcassets/Contents.json <<'EOF'
+          {
+            "info" : {
+              "author" : "xcode",
+              "version" : 1
+            }
+          }
+          EOF
+
+          cat > App/Assets.xcassets/AppIcon.appiconset/Contents.json <<'EOF'
+          {
+            "images" : [
+              {
+                "filename" : "AppIcon-1024.png",
+                "idiom" : "universal",
+                "platform" : "ios",
+                "size" : "1024x1024"
+              }
+            ],
+            "info" : {
+              "author" : "xcode",
+              "version" : 1
+            }
+          }
+          EOF
+
+          python3 - <<'PY'
+          import math, struct, zlib
+
+          W = H = 1024
+          RAW_SIZE = W * H * 3
+
+          def clamp(v, lo=0.0, hi=1.0):
+              return lo if v < lo else hi if v > hi else v
+
+          def smoothstep(e0, e1, x):
+              if e0 == e1:
+                  return 0.0 if x < e0 else 1.0
+              t = clamp((x - e0) / (e1 - e0))
+              return t * t * (3.0 - 2.0 * t)
+
+          def rrect_dist(x, y, cx, cy, w, h, rad):
+              dx = abs(x - cx) - (w * 0.5 - rad)
+              dy = abs(y - cy) - (h * 0.5 - rad)
+              ax = dx if dx > 0 else 0.0
+              ay = dy if dy > 0 else 0.0
+              outside = math.hypot(ax, ay)
+              inside = dx if dx > dy else dy
+              if inside > 0:
+                  inside = 0.0
+              return outside + inside - rad
+
+          def seg_dist(px, py, x1, y1, x2, y2):
+              vx = x2 - x1
+              vy = y2 - y1
+              wx = px - x1
+              wy = py - y1
+              l2 = vx * vx + vy * vy
+              if l2 == 0:
+                  return math.hypot(wx, wy)
+              t = (wx * vx + wy * vy) / l2
+              if t < 0.0:
+                  t = 0.0
+              elif t > 1.0:
+                  t = 1.0
+              dx = px - (x1 + t * vx)
+              dy = py - (y1 + t * vy)
+              return math.hypot(dx, dy)
+
+          pts = [(232.0, 560.0), (340.0, 560.0), (415.0, 468.0), (488.0, 668.0),
+                 (562.0, 430.0), (636.0, 588.0), (710.0, 560.0), (792.0, 560.0)]
+
+          raw = bytearray(RAW_SIZE + H)
+          pos = 0
+          for y in range(H):
+              raw[pos] = 0
+              pos += 1
+              fy = float(y)
+              for x in range(W):
+                  fx = float(x)
+                  tx = fx / (W - 1)
+                  ty = fy / (H - 1)
+                  r = 10.0 + 14.0 * tx
+                  g = 14.0 + 18.0 * ty
+                  b = 24.0 + 26.0 * ty
+
+                  dg = math.hypot(fx - 512.0, fy - 430.0) / 720.0
+                  if dg < 1.0:
+                      ga = (1.0 - dg) * (1.0 - dg) * 0.42
+                      r += (0.0 - r) * ga
+                      g += (130.0 - g) * ga
+                      b += (255.0 - b) * ga
+
+                  dg2 = math.hypot(fx - 820.0, fy - 840.0) / 620.0
+                  if dg2 < 1.0:
+                      ga2 = (1.0 - dg2) * (1.0 - dg2) * 0.22
+                      r += (175.0 - r) * ga2
+                      g += (45.0 - g) * ga2
+                      b += (225.0 - b) * ga2
+
+                  d1 = rrect_dist(fx, fy, 410.0, 385.0, 540.0, 340.0, 92.0)
+                  if d1 < 8.0:
+                      a = smoothstep(1.5, -1.5, d1) * 0.13
+                      if a > 0:
+                          r += (255.0 - r) * a
+                          g += (255.0 - g) * a
+                          b += (255.0 - b) * a
+                      s = smoothstep(-4.5, -2.0, d1) * smoothstep(1.5, -1.5, d1) * 0.28
+                      if s > 0:
+                          r += (255.0 - r) * s
+                          g += (255.0 - g) * s
+                          b += (255.0 - b) * s
+
+                  d2 = rrect_dist(fx, fy, 512.0, 462.0, 600.0, 370.0, 100.0)
+                  if d2 < 8.0:
+                      a = smoothstep(1.5, -1.5, d2) * 0.16
+                      if a > 0:
+                          r += (235.0 - r) * a
+                          g += (244.0 - g) * a
+                          b += (255.0 - b) * a
+                      s = smoothstep(-4.5, -2.0, d2) * smoothstep(1.5, -1.5, d2) * 0.34
+                      if s > 0:
+                          r += (255.0 - r) * s
+                          g += (255.0 - g) * s
+                          b += (255.0 - b) * s
+
+                  d3 = rrect_dist(fx, fy, 512.0, 548.0, 656.0, 448.0, 108.0)
+                  if d3 < 10.0:
+                      a = smoothstep(1.5, -1.5, d3) * 0.90
+                      if a > 0:
+                          r += (14.0 - r) * a
+                          g += (20.0 - g) * a
+                          b += (34.0 - b) * a
+                      if fy < 430.0:
+                          hi = clamp((430.0 - fy) / 120.0) * 0.08 * smoothstep(1.5, -1.5, d3)
+                          if hi > 0:
+                              r += (255.0 - r) * hi
+                              g += (255.0 - g) * hi
+                              b += (255.0 - b) * hi
+                      s = smoothstep(-6.0, -3.5, d3) * smoothstep(1.5, -1.5, d3) * 0.70
+                      if s > 0:
+                          r += (0.0 - r) * s
+                          g += (200.0 - g) * s
+                          b += (255.0 - b) * s
+
+                  if 330.0 < fy < 426.0 and 200.0 < fx < 390.0:
+                      for cx, cy, cr, cg, cb in [
+                          (242.0, 378.0, 0.0, 145.0, 255.0),
+                          (294.0, 378.0, 200.0, 48.0, 225.0),
+                          (346.0, 378.0, 52.0, 199.0, 89.0),
+                      ]:
+                          dd = math.hypot(fx - cx, fy - cy)
+                          if dd < 18.0:
+                              a = smoothstep(17.5, 15.0, dd)
+                              if a > 0:
+                                  r += (cr - r) * a
+                                  g += (cg - g) * a
+                                  b += (cb - b) * a
+
+                  if 230.0 < fx < 800.0 and 390.0 < fy < 700.0:
+                      md = 9999.0
+                      for i in range(len(pts) - 1):
+                          x1, y1 = pts[i]
+                          x2, y2 = pts[i + 1]
+                          d = seg_dist(fx, fy, x1, y1, x2, y2)
+                          if d < md:
+                              md = d
+                      if md < 60.0:
+                          glow = smoothstep(58.0, 16.0, md) * 0.32
+                          if glow > 0:
+                              r += (0.0 - r) * glow
+                              g += (135.0 - g) * glow
+                              b += (255.0 - b) * glow
+                      if md < 22.0:
+                          line = smoothstep(16.5, 13.5, md)
+                          if line > 0:
+                              r += (40.0 - r) * line
+                              g += (220.0 - g) * line
+                              b += (255.0 - b) * line
+                      if md < 11.0:
+                          core = smoothstep(8.5, 6.0, md)
+                          if core > 0:
+                              r += (230.0 - r) * core
+                              g += (250.0 - g) * core
+                              b += (255.0 - b) * core
+
+                      for px_, py_ in pts[2:-1]:
+                          dd = math.hypot(fx - px_, fy - py_)
+                          if dd < 28.0:
+                              a = smoothstep(23.0, 19.0, dd) * 0.9
+                              r += (0.0 - r) * a
+                              g += (160.0 - g) * a
+                              b += (255.0 - b) * a
+                              a2 = smoothstep(14.0, 10.0, dd)
+                              r += (240.0 - r) * a2
+                              g += (252.0 - g) * a2
+                              b += (255.0 - b) * a2
+
+                  raw[pos] = int(clamp(r, 0.0, 255.0))
+                  raw[pos + 1] = int(clamp(g, 0.0, 255.0))
+                  raw[pos + 2] = int(clamp(b, 0.0, 255.0))
+                  pos += 3
+
+          def chunk(tag, data):
+              return (struct.pack('>I', len(data)) + tag + data +
+                      struct.pack('>I', zlib.crc32(tag + data) & 0xffffffff))
+
+          png = b'\x89PNG\r\n\x1a\n'
+          png += chunk(b'IHDR', struct.pack('>IIBBBBB', W, H, 8, 2, 0, 0, 0))
+          png += chunk(b'IDAT', zlib.compress(bytes(raw), 6))
+          png += chunk(b'IEND', b'')
+
+          out = 'App/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png'
+          with open(out, 'wb') as f:
+              f.write(png)
+          print('Generated', out, len(png), 'bytes')
+          PY
 
       - name: Select Xcode
         run: |
